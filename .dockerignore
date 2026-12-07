@@ -1,0 +1,14 @@
+# ALLOWLIST build context (research.md R3, FR-005).
+# Everything is excluded by default, so new files (e.g. .env, .env.local, secrets.json)
+# can never leak into the image. Only re-include what the build needs.
+*
+
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+
+# Re-exclude local byproducts inside the allowed tree.
+src/**/__pycache__
+src/**/*.pyc
+src/**/.env*

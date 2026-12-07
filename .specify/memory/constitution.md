@@ -1,24 +1,3 @@
-<!--
-Sync Impact Report
-==================
-Version change: 1.0.0 → 1.1.0
-Bump rationale: MINOR — materially expanded workflow guidance (one branch per specification).
-
-Modified principles: none
-Modified sections:
-  - Development Workflow & Quality Gates: added "one specification, one branch" rules
-Added sections: none
-Removed sections: none
-
-Templates reviewed (read at runtime, not modified by this command):
-  - .specify/templates/plan-template.md       ✅ no change required
-  - .specify/templates/spec-template.md       ✅ no change required
-  - .specify/templates/tasks-template.md      ✅ no change required
-  - .specify/scripts/bash/create-new-feature.sh ✅ already creates NNN-short-name branches
-
-Deferred TODOs: none
--->
-
 # entrePatasETurnosAgent Constitution
 
 ## Core Principles
