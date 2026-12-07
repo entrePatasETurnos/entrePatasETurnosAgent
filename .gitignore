@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Secrets: never commit any .env variant; only the placeholder template is tracked
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
