@@ -36,7 +36,7 @@ BUILD_ARGS = --build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION) --b
 HARDENED   = --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
 
 .DEFAULT_GOAL := help
-.PHONY: help build run scan verify-image guard-version guard-clean builder push multiarch-check check
+.PHONY: help build run scan verify-image guard-version guard-clean builder push multiarch-check check secrets-scan
 
 help: ## Show targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-16s %s\n",$$1,$$2}'
@@ -89,4 +89,7 @@ check: ## Quality gates: lint, format, types, tests, bandit, pip-audit, gitleaks
 	uv run pytest
 	uv run bandit -q -c pyproject.toml -r src
 	uv run pip-audit --skip-editable
+	$(MAKE) secrets-scan
+
+secrets-scan: ## Secret scan of the full git history (gitleaks)
 	$(GITLEAKS_SCAN)

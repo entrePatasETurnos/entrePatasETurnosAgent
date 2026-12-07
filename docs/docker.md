@@ -68,6 +68,13 @@ is scoped to exact files.
 
 ## 4. Publish
 
+**The normal path is CI.** Every merge to `main` publishes the image as `sha-<commit>` and
+`latest` (both platforms, scanned, pushed unchanged) and asks `deployEntrePatasETurnos` to deploy
+it. See [ci.md](ci.md) for the pipeline and the repository variables and secrets it needs.
+
+Publish by hand only to release a **version tag** (`<version>` from `pyproject.toml`). Never push
+`sha-` tags by hand: the CI treats them as immutable and the deployment's catch-up relies on them.
+
 ```bash
 docker login                 # an account with push rights on the entrepataseturnos namespace
 make push
