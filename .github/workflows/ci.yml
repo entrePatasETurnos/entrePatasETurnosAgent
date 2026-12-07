@@ -1,45 +1,694 @@
-# Quality and security gates (constitution Principle VI). This workflow NEVER logs in to a
-# registry and NEVER pushes images: publishing is manual (`make push`, see docs/docker.md).
-name: ci
+# Checks, tests, multi-platform container image, publication to Docker Hub, and deployment handoff.
+#
+# Modelled on entrePatasETurnosAPI's pipeline: one job per stage, so each gets its own pass/fail box
+# in the Actions UI.
+#
+#   gate ──┬── checks ──┐
+#          └── tests  ──┴── image ── publish ── deploy
+#                                                  └── summary (always)
+#
+# This supersedes feature 001's "CI never publishes": a push to `main` (or a manual run on `main`)
+# now publishes `sha-<commit>` and `latest`. `make push` remains for publishing a version tag by hand
+# (docs/docker.md). Pull requests are verified exactly like `main` but never publish or deploy.
+#
+# The image is built ONCE, in the `image` job, for linux/amd64 and linux/arm64, into an OCI archive.
+# Both platforms are scanned FROM THAT ARCHIVE, and `publish` pushes the archive unchanged with
+# `skopeo copy --all --preserve-digests`, so the digest on Docker Hub is the digest that was scanned.
+# (The API exports `type=docker` and uses `docker push`; that exporter cannot hold a multi-platform
+# index, which is why this file differs there. See specs/002-ci-publish-deploy/research.md R1.)
+#
+# Every hand-off between jobs is checksummed by the producer and re-verified by the consumer.
+# Only `publish` receives registry credentials; only `deploy` receives the dispatch token. The
+# `gate` job reads all six settings solely to test that they are not empty.
+#
+# See specs/002-ci-publish-deploy/ for the full contract this file implements, and docs/ci.md for
+# the repository variables and secrets it needs.
+
+name: CI
 
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Runs on `main` share one group and never cancel each other, so they publish one at a time and
+# `latest` is never written concurrently. When runs queue, GitHub keeps only the newest pending one,
+# so the last writer of `latest` is the newest commit. Pull-request runs supersede their own
+# earlier runs and no one else's.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE_ARTIFACT: container-image
+  PLATFORMS: linux/amd64,linux/arm64
+  LOCAL_IMAGE: local/entrepataseturnos-agent
 
 jobs:
+
+  # ----------------------------------------------------------------------------------------------
+  gate:
+    name: Publication gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      # The single place publication is authorised. It reads only the event name and the ref --
+      # never a branch name, PR title, commit message, file content, or workflow input. Both arrive
+      # through `env` rather than `${{ }}` interpolation into the script, so a ref containing shell
+      # metacharacters is data, not code.
+      - name: Decide whether this run publishes
+        id: decide
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          publish=false
+          if [ "$REF" = "refs/heads/main" ] && { [ "$EVENT" = "push" ] || [ "$EVENT" = "workflow_dispatch" ]; }; then
+            publish=true
+            reason="published"
+          elif [ "$EVENT" = "pull_request" ]; then
+            reason="skipped (pull request)"
+          else
+            reason="skipped (ref is not main)"
+          fi
+          echo "publish=$publish  reason=$reason"
+          {
+            echo "publish=$publish"
+            echo "reason=$reason"
+          } >> "$GITHUB_OUTPUT"
+
+      # This step exists so a misconfigured repository fails here, in seconds, with its own red mark
+      # -- rather than after a twenty-minute multi-platform build. Emptiness is all that is ever
+      # tested; no value is printed. docs/ci.md explains how to create each item.
+      - name: Check the publishing configuration
+        if: steps.decide.outputs.publish == 'true'
+        shell: bash
+        env:
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DEPLOY_REPOSITORY: ${{ vars.DEPLOY_REPOSITORY }}
+          DEPLOY_WORKFLOW: ${{ vars.DEPLOY_WORKFLOW }}
+          DEPLOY_DISPATCH_TOKEN: ${{ secrets.DEPLOY_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "${DOCKERHUB_IMAGE:-}" ]        || missing+=("repository variable DOCKERHUB_IMAGE")
+          [ -n "${DOCKERHUB_USERNAME:-}" ]     || missing+=("repository secret DOCKERHUB_USERNAME")
+          [ -n "${DOCKERHUB_TOKEN:-}" ]        || missing+=("repository secret DOCKERHUB_TOKEN")
+          [ -n "${DEPLOY_REPOSITORY:-}" ]      || missing+=("repository variable DEPLOY_REPOSITORY")
+          [ -n "${DEPLOY_WORKFLOW:-}" ]        || missing+=("repository variable DEPLOY_WORKFLOW")
+          [ -n "${DEPLOY_DISPATCH_TOKEN:-}" ]  || missing+=("repository secret DEPLOY_DISPATCH_TOKEN")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf '::error::this run publishes but is missing: %s\n' "$(IFS='; '; echo "${missing[*]}")"
+            echo "Set them under Settings -> Secrets and variables -> Actions (see docs/ci.md)." >&2
+            exit 1
+          fi
+
+  # ----------------------------------------------------------------------------------------------
   checks:
+    name: Code checks
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # gitleaks scans the full history
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install locked dependencies
-        run: uv sync --frozen
-      - name: Lint, format, types, tests, bandit, pip-audit, gitleaks
-        run: make check
 
-  image:
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install the locked dependencies
+        run: uv sync --frozen
+
+      # One step per gate (constitution Principle VI), so a red box names the gate that failed.
+      # They are the same commands `make check` runs locally.
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Formatting
+        run: uv run ruff format --check .
+
+      - name: Static types
+        run: uv run mypy src tests
+
+      - name: Static security analysis
+        run: uv run bandit -q -c pyproject.toml -r src
+
+      - name: Dependency vulnerability audit
+        run: uv run pip-audit --skip-editable
+
+      - name: Secret scan of the full history
+        run: make secrets-scan
+
+  # ----------------------------------------------------------------------------------------------
+  tests:
+    name: Tests
+    needs: gate
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    outputs:
+      verdict: ${{ steps.report.outputs.verdict }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install locked dependencies
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install the locked dependencies
         run: uv sync --frozen
-      - name: Build image (linux/amd64)
-        run: make build
-      - name: Container tests and vulnerability/secret scan
-        run: make verify-image
+
+      # Unit and contract tests. Container tests (marker `container`) run in the image job.
+      - name: Run the test suite
+        run: uv run pytest --junitxml=reports/junit.xml
+
+      # Counts come from the report the run actually produced, not from the step's exit code, so
+      # the summary cannot claim a pass the run did not demonstrate.
+      - name: Report the test outcome
+        if: always()
+        id: report
+        shell: bash
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import os, xml.etree.ElementTree as ET
+          path = "reports/junit.xml"
+          if not os.path.exists(path):
+              print("verdict=not reached")
+          else:
+              root = ET.parse(path).getroot()
+              suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+              run = fail = err = skip = 0
+              for s in suites:
+                  run  += int(s.get("tests", 0))
+                  fail += int(s.get("failures", 0))
+                  err  += int(s.get("errors", 0))
+                  skip += int(s.get("skipped", 0))
+              detail = f"{run} tests, {fail} failures, {err} errors"
+              if skip:
+                  detail += f", {skip} skipped"
+              print(f"verdict={'passed' if fail == 0 and err == 0 else 'FAILED'} ({detail})")
+          PY
+
+  # ----------------------------------------------------------------------------------------------
+  image:
+    name: Docker image
+    needs: [checks, tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      sha256: ${{ steps.export.outputs.sha256 }}
+      index_digest: ${{ steps.export.outputs.index_digest }}
+    steps:
+      - name: Check out the source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install the locked dependencies
+        run: uv sync --frozen
+
+      # The arm64 half of the build runs `uv sync` inside an arm64 stage on this amd64 runner.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      # Builds a test image from a copy of the tree with decoy secrets planted in it, and proves
+      # none reaches the image; also checks non-root and the start/stop lifecycle.
+      - name: Container tests
+        run: uv run pytest -m container
+
+      - name: Read the build metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -n 1)"
+          [ -n "$version" ] || { echo "::error::could not read the version from pyproject.toml"; exit 1; }
+          {
+            echo "version=$version"
+            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Built once, here, and exported rather than pushed. This job holds no credentials: the
+      # archive is what `publish` pushes, byte for byte, so the published image is the one
+      # scanned below with no second build that could differ.
+      - name: Build the container image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          platforms: ${{ env.PLATFORMS }}
+          push: false
+          provenance: true
+          sbom: true
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ steps.meta.outputs.created }}
+          outputs: type=oci,dest=/tmp/image.oci.tar
+
+      # Each platform is copied out of the archive into the local daemon and scanned with the same
+      # `make scan` gate used locally (fixable CRITICAL/HIGH vulnerabilities, or any secret, fail).
+      # Trivy reads the arm64 image's files without running it, so no emulation is involved.
+      - name: Scan every platform from the archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || { echo "::error::skopeo is not installed on this runner"; exit 1; }
+          for arch in amd64 arm64; do
+            echo "::group::scan linux/${arch}"
+            skopeo copy --quiet --override-os linux --override-arch "$arch" \
+              oci-archive:/tmp/image.oci.tar "docker-daemon:${LOCAL_IMAGE}:${arch}"
+            make scan IMAGE="$LOCAL_IMAGE" VERSION="$arch"
+            echo "::endgroup::"
+          done
+
+      # Two identities travel to `publish`: the archive's checksum (the file is the one this job
+      # produced) and the digest of the image index inside it (what the registry must report after
+      # the push). BuildKit writes index.json with exactly one entry, the multi-platform index.
+      - name: Checksum the image
+        id: export
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh /tmp/image.oci.tar
+          entries="$(tar -xOf /tmp/image.oci.tar index.json | jq '.manifests | length')"
+          [ "$entries" = "1" ] || { echo "::error::expected one entry in the archive's index.json, found ${entries}"; exit 1; }
+          declared="$(tar -xOf /tmp/image.oci.tar index.json | jq -r '.manifests[0].digest')"
+          index_digest="sha256:$(skopeo inspect --raw oci-archive:/tmp/image.oci.tar | sha256sum | cut -d' ' -f1)"
+          printf '%s' "$index_digest" | grep -qE '^sha256:[0-9a-f]{64}$' \
+            || { echo "::error::could not compute the image index digest"; exit 1; }
+          [ "$index_digest" = "$declared" ] \
+            || { echo "::error::index digest ${index_digest} does not match index.json (${declared})"; exit 1; }
+          echo "image index: $index_digest"
+          {
+            echo "sha256=$(sha256sum /tmp/image.oci.tar | cut -d' ' -f1)"
+            echo "index_digest=$index_digest"
+          } >> "$GITHUB_OUTPUT"
+
+      # Uploaded on every run, publishing or not: on a pull request it expires unused, which is what
+      # "built, then discarded" means in practice, and it lets a reviewer load the exact image the
+      # branch produces without building it themselves.
+      - name: Hand the image to the publish job
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.IMAGE_ARTIFACT }}
+          path: /tmp/image.oci.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  # ----------------------------------------------------------------------------------------------
+  publish:
+    name: Docker Hub
+    needs: [gate, image]
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      tags: ${{ steps.push.outputs.tags }}
+      image: ${{ steps.push.outputs.image }}
+      revision_tag: ${{ steps.push.outputs.revision_tag }}
+    steps:
+      - name: Collect the container image
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ env.IMAGE_ARTIFACT }}
+          path: /tmp
+
+      - name: Verify the image is the one this run built
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.image.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          actual="$(sha256sum /tmp/image.oci.tar | cut -d' ' -f1)"
+          if [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::image checksum mismatch — expected $EXPECTED, got $actual"
+            exit 1
+          fi
+          echo "checksum matches the image job: $actual"
+
+      # Writes ~/.docker/config.json, which skopeo reads as its fallback credential store.
+      - name: Log in to Docker Hub
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # `--all` pushes every platform plus the index; `--preserve-digests` makes skopeo fail rather
+      # than re-encode anything, so the pushed digest is the scanned digest. The digest is then read
+      # back from the registry and compared, not assumed.
+      #
+      # A `sha-` tag is IMMUTABLE (deployEntrePatasETurnos feature 010). Re-running this workflow for
+      # an already-published commit must not push a different image under the same name, nor make
+      # that old commit the most recently published tag, which is what the deployment's catch-up
+      # treats as newest. So an existing revision tag is never pushed again: the run reuses the
+      # published digest and leaves `latest` where it is.
+      - name: Tag and push
+        id: push
+        shell: bash
+        env:
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          SHA: ${{ github.sha }}
+          EXPECTED_DIGEST: ${{ needs.image.outputs.index_digest }}
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || { echo "::error::skopeo is not installed on this runner"; exit 1; }
+
+          revision="${DOCKERHUB_IMAGE}:sha-${SHA}"
+          moving="${DOCKERHUB_IMAGE}:latest"
+
+          registry_digest() {
+            echo "sha256:$(skopeo inspect --raw "docker://$1" | sha256sum | cut -d' ' -f1)"
+          }
+
+          # Absent only on an explicit "not found"; any other failure (auth, network) fails closed
+          # rather than being mistaken for "not published yet".
+          set +e
+          probe="$(skopeo inspect --raw "docker://${revision}" 2>&1 >/dev/null)"
+          rc=$?
+          set -e
+
+          if [ "$rc" -eq 0 ]; then
+            digest="$(registry_digest "$revision")"
+            printf '%s' "$digest" | grep -qE '^sha256:[0-9a-f]{64}$' \
+              || { echo "::error::could not read the digest of the already-published ${revision}"; exit 1; }
+            echo "::notice::${revision} is already published (${digest}); not pushing it again, and not moving latest"
+            tags="sha-${SHA} (already published)"
+          elif printf '%s' "$probe" | grep -qiE 'manifest unknown|not found'; then
+            skopeo copy --all --preserve-digests oci-archive:/tmp/image.oci.tar "docker://${revision}"
+            digest="$(registry_digest "$revision")"
+            if [ "$digest" != "$EXPECTED_DIGEST" ]; then
+              echo "::error::registry reports ${digest} for ${revision}, but this run built ${EXPECTED_DIGEST}; latest was not moved"
+              exit 1
+            fi
+            skopeo copy --all --preserve-digests "docker://${revision}" "docker://${moving}"
+            [ "$(registry_digest "$moving")" = "$digest" ] \
+              || { echo "::error::latest does not point to ${digest} after the push"; exit 1; }
+            tags="sha-${SHA}, latest"
+          else
+            echo "::error::could not check whether ${revision} exists (refusing to push); see the skopeo error above"
+            printf '%s\n' "$probe" >&2
+            exit 1
+          fi
+
+          # `tags` is a display string for the run summary. `image` and `revision_tag` are the
+          # machine-readable halves the deploy job consumes: it must not parse `tags`, because that
+          # would make a human-facing format load-bearing and let a summary reformat break
+          # deployments silently.
+          {
+            echo "digest=$digest"
+            echo "tags=${tags}"
+            echo "image=${DOCKERHUB_IMAGE}"
+            echo "revision_tag=sha-${SHA}"
+          } >> "$GITHUB_OUTPUT"
+
+  # ----------------------------------------------------------------------------------------------
+  deploy:
+    name: Deployment handoff
+    # `needs: publish` alone would already skip this job on a non-publishing run. The `if` is
+    # deliberately redundant with it: it makes the REUSE of the gate's decision visible in the file,
+    # so a future edit cannot leave publication and deployment disagreeing about what a release is.
+    needs: [gate, publish]
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # This job holds the one credential that can act on another repository, and it needs nothing at
+    # all from this one -- no checkout, no GITHUB_TOKEN. Declaring no permissions denies the
+    # workflow's default `contents: read`, so the job's total authority is exactly one secret.
+    permissions: {}
+    outputs:
+      requested: ${{ steps.dispatch.outputs.requested }}
+      target: ${{ steps.dispatch.outputs.target }}
+      handed_off: ${{ steps.dispatch.outputs.handed_off }}
+    steps:
+      # Hands the published image to the deployment repository by creating a workflow dispatch
+      # event there -- the same five inputs the API pipeline sends. `workflow_dispatch` rather than
+      # `repository_dispatch` because the credential then needs only Actions:write on that one
+      # repository; `repository_dispatch` requires Contents:write, which would also let this token
+      # rewrite the deployment repository's source.
+      #
+      # KNOWN GAP: deployEntrePatasETurnos deploys only the components it knows (api, web, site). Until
+      # it adds an `agent` component, this dispatch is accepted (204) and the deployment run refuses
+      # the image as "not a deployable component". See
+      # specs/002-ci-publish-deploy/contracts/deployment-handoff.md §D.
+      - name: Request a deployment
+        id: dispatch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.DEPLOY_DISPATCH_TOKEN }}
+          DEPLOY_REPOSITORY: ${{ vars.DEPLOY_REPOSITORY }}
+          DEPLOY_WORKFLOW: ${{ vars.DEPLOY_WORKFLOW }}
+          IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          TAG: ${{ needs.publish.outputs.revision_tag }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          REVISION: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          # NEVER add `set -x` to this step. The token is in the environment, and tracing would put
+          # it one expansion away from a public log. For the same reason nothing below ever prints
+          # the response: a 401 body can echo request context back.
+
+          # Every value is passed through `env` and interpolated by jq, never concatenated into a
+          # string or into a shell command -- so a tag containing a quote or a shell metacharacter
+          # is data. The API requires each input be a string.
+          body="$(jq -n \
+            --arg image    "$IMAGE" \
+            --arg tag      "$TAG" \
+            --arg digest   "$DIGEST" \
+            --arg revision "$REVISION" \
+            --arg run_url  "$RUN_URL" \
+            '{ref: "main", inputs: {image: $image, tag: $tag, digest: $digest,
+                                    revision: $revision, run_url: $run_url}}')"
+
+          # Keep the deployment's schedules alive (deployEntrePatasETurnos feature 010): GitHub
+          # disables scheduled workflows after 60 days without activity in THAT repository, and its
+          # catch-up and watchdog are what deploy a lost dispatch. Enabling is idempotent and needs
+          # the same Actions:write this token already holds; a failure here is a warning, never a
+          # reason not to dispatch.
+          for wf in "$DEPLOY_WORKFLOW" watchdog.yml; do
+            gh api --method PUT "repos/${DEPLOY_REPOSITORY}/actions/workflows/${wf}/enable" >/dev/null 2>&1 \
+              || echo "::warning::could not re-enable ${wf} in ${DEPLOY_REPOSITORY}"
+          done
+
+          endpoint="repos/${DEPLOY_REPOSITORY}/actions/workflows/${DEPLOY_WORKFLOW}/dispatches"
+          echo "dispatching to ${endpoint} — ${IMAGE}:${TAG}"
+
+          # `gh` ships with the runner, so this costs no new third-party action next to a
+          # deployment credential, and it reads the token from GH_TOKEN rather than a command line.
+          attempt=1
+          max_attempts=3
+          status=""
+          errors="$(mktemp)"
+
+          while :; do
+            set +e
+            # stdout and stderr are kept APART, deliberately. `gh` writes the status line to stdout
+            # but is free to write notices and warnings to stderr, and merging the two would let one
+            # stray warning arrive ahead of the status line. A 204 misread as "no status" would be
+            # retried -- dispatching the deployment two more times and then failing the run.
+            response="$(printf '%s' "$body" | gh api --method POST -i --input - "$endpoint" 2>"$errors")"
+            set -e
+
+            # `gh api -i` prints the status line for a success and for an HTTP error alike; a
+            # transport failure prints neither, which is what "000" records. Both streams are parsed
+            # and then discarded -- neither is ever echoed, because a 401 body can carry request
+            # context.
+            status="$(printf '%s\n' "$response" | sed -n 's#^HTTP/[0-9.]* \([0-9][0-9][0-9]\).*#\1#p' | head -1)"
+            if [ -z "$status" ]; then
+              status="$(sed -n 's/.*(HTTP \([0-9][0-9][0-9]\)).*/\1/p' "$errors" | head -1)"
+            fi
+            [ -n "$status" ] || status="000"
+
+            # Only a transient failure is retried. An expired token will not become valid in five
+            # seconds, and a missing workflow will not appear, so 401/403/404/422 fail immediately.
+            case "$status" in
+              204)
+                break
+                ;;
+              000|429|5??)
+                if [ "$attempt" -ge "$max_attempts" ]; then
+                  echo "::error::deployment dispatch failed after ${attempt} attempts (last status ${status}). GitHub or the network is unavailable; the image is published and the deployment can be started by hand from ${DEPLOY_REPOSITORY} → Actions → ${DEPLOY_WORKFLOW} → Run workflow."
+                  exit 1
+                fi
+                delay=5
+                [ "$attempt" -eq 2 ] && delay=15
+                echo "transient failure (status ${status}), attempt ${attempt} of ${max_attempts}; retrying in ${delay}s"
+                sleep "$delay"
+                attempt=$((attempt + 1))
+                ;;
+              *)
+                break
+                ;;
+            esac
+          done
+
+          # One message per cause. An operator must be able to tell an expired credential from a
+          # renamed target without opening the other repository.
+          case "$status" in
+            204)
+              echo "dispatched (attempt ${attempt} of ${max_attempts})"
+              ;;
+            401)
+              echo "::error::deployment dispatch rejected: the credential in repository secret DEPLOY_DISPATCH_TOKEN is invalid, revoked, or EXPIRED. Generate a new fine-grained token and update the secret (docs/ci.md); nothing in this repository needs to change."
+              exit 1
+              ;;
+            403)
+              echo "::error::deployment dispatch forbidden: repository secret DEPLOY_DISPATCH_TOKEN is valid but lacks the required access. It needs repository permission 'Actions: Read and write' on ${DEPLOY_REPOSITORY}, and the organisation must have granted it access."
+              exit 1
+              ;;
+            404)
+              echo "::error::deployment target not found: no workflow '${DEPLOY_WORKFLOW}' in '${DEPLOY_REPOSITORY}'. Check repository variables DEPLOY_REPOSITORY and DEPLOY_WORKFLOW, and that the workflow file exists ON THAT REPOSITORY'S DEFAULT BRANCH. Note that a token which cannot see a private repository also presents as 404 — GitHub does not distinguish the two."
+              exit 1
+              ;;
+            422)
+              echo "::error::deployment dispatch rejected by the target's declared inputs. The workflow '${DEPLOY_WORKFLOW}' must declare all five of: image, tag, digest, revision, run_url. See specs/002-ci-publish-deploy/contracts/deployment-handoff.md."
+              exit 1
+              ;;
+            *)
+              echo "::error::deployment dispatch returned an unexpected status ${status}."
+              exit 1
+              ;;
+          esac
+
+          # `requested` is written only on 204. workflow_dispatch returns no body, so the status is
+          # the entire signal, and the summary must never be able to claim a deployment that the
+          # API did not accept.
+          {
+            echo "requested=true"
+            echo "target=${DEPLOY_REPOSITORY} / ${DEPLOY_WORKFLOW}"
+            echo "handed_off=${IMAGE}:${TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+  # ----------------------------------------------------------------------------------------------
+  summary:
+    name: Summary
+    needs: [gate, checks, tests, image, publish, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # One table for the whole run (specs/002-ci-publish-deploy/contracts/run-summary.md). A stage
+      # that never ran says so instead of claiming to have passed.
+      - name: Write the run summary
+        shell: bash
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          TEST_RESULT: ${{ needs.tests.result }}
+          TEST_VERDICT: ${{ needs.tests.outputs.verdict }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          DEPLOY_HANDED_OFF: ${{ needs.deploy.outputs.handed_off }}
+          DEPLOY_REPOSITORY: ${{ vars.DEPLOY_REPOSITORY }}
+          DEPLOY_WORKFLOW: ${{ vars.DEPLOY_WORKFLOW }}
+          SERVER_URL: ${{ github.server_url }}
+          GATE_RESULT: ${{ needs.gate.result }}
+          GATE_PUBLISH: ${{ needs.gate.outputs.publish }}
+          PUBLICATION_REASON: ${{ needs.gate.outputs.reason }}
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          IMAGE_TAGS: ${{ needs.publish.outputs.tags }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import os
+
+          def env(name):
+              return os.environ.get(name, "")
+
+          def stage(result, detail_on_success, failed="FAILED"):
+              if result == "success":
+                  return detail_on_success or "passed"
+              if result == "failure":
+                  return failed
+              if result == "cancelled":
+                  return "cancelled"
+              return "not reached"
+
+          checks = stage(env("CHECKS_RESULT"), "passed")
+          # The counts the test job measured describe the outcome better than the job's result does,
+          # and they are just as true when the suite failed. Fall back to the result only when no
+          # counts exist.
+          tests = env("TEST_VERDICT") or stage(env("TEST_RESULT"), "passed")
+          image = stage(env("IMAGE_RESULT"), "built (linux/amd64, linux/arm64)")
+
+          published = env("PUBLISH_RESULT") == "success"
+          if published:
+              publication = "published"
+          elif env("PUBLISH_RESULT") == "failure":
+              publication = "FAILED"
+          elif env("GATE_RESULT") == "failure":
+              publication = "FAILED (publishing configuration)"
+          elif env("GATE_PUBLISH") == "false":
+              # The gate declined: this run was never going to publish, and says why.
+              publication = env("PUBLICATION_REASON") or "not published"
+          else:
+              # The gate said yes but the job never ran, because a stage before it failed.
+              publication = "not reached"
+
+          # "requested" is printed ONLY when the deploy job succeeded in this run -- never because
+          # the gate intended to publish.
+          deploy_result = env("DEPLOY_RESULT")
+          requested = deploy_result == "success"
+          if requested:
+              deployment = "requested"
+          elif deploy_result == "failure":
+              deployment = "FAILED"
+          elif deploy_result == "cancelled":
+              deployment = "cancelled"
+          elif env("GATE_PUBLISH") == "false":
+              reason = env("PUBLICATION_REASON")
+              detail = reason[len("skipped"):].strip() if reason.startswith("skipped") else ""
+              deployment = f"not requested {detail}".strip() if detail else "not requested"
+          else:
+              deployment = "not reached"
+
+          print("### Pipeline\n")
+          print("| Stage | Outcome |")
+          print("|-------|---------|")
+          print(f"| Code checks | {checks} |")
+          print(f"| Tests | {tests} |")
+          print(f"| Docker image | {image} |")
+          print(f"| Publication | {publication} |")
+          print(f"| Deployment | {deployment} |")
+
+          if published:
+              print("\n### Published image\n")
+              print(f"- Repository: `{env('DOCKERHUB_IMAGE')}`")
+              print(f"- Tags: {', '.join(f'`{t.strip()}`' for t in env('IMAGE_TAGS').split(',') if t.strip())}")
+              print(f"- Digest: `{env('IMAGE_DIGEST')}`")
+
+          if requested:
+              # The deployment repository's run list for that workflow, not a specific run:
+              # workflow_dispatch returns 204 with no run id.
+              target = f"{env('DEPLOY_REPOSITORY')}/actions/workflows/{env('DEPLOY_WORKFLOW')}"
+              print("\n### Requested deployment\n")
+              print(f"- Image: `{env('DEPLOY_HANDED_OFF')}`")
+              print(f"- Digest: `{env('IMAGE_DIGEST')}`")
+              print(f"- Deploying in: [{env('DEPLOY_REPOSITORY')}]({env('SERVER_URL')}/{target})")
+          PY
