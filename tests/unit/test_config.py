@@ -246,3 +246,23 @@ def test_limit_defaults_and_ranges(
             load_settings()
         assert exc.value.invalid == [name]
         assert bad not in str(exc.value) or bad in name
+
+
+def test_all_missing_variables_are_reported_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nothing configured at all: one log line must name every variable to set.
+    with pytest.raises(ConfigError) as exc:
+        load_settings()
+    assert exc.value.missing == sorted(
+        [
+            "AUTH_JWT_ISSUER",
+            "AUTH_JWT_PUBLIC_KEY_FILE",
+            "LLM_MODEL",
+            "MCP_TOKEN_FILE",
+            "MCP_URL",
+            "OPENAI_API_KEY",
+        ]
+    )
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    with pytest.raises(ConfigError) as exc:
+        load_settings()
+    assert "ANTHROPIC_API_KEY" in exc.value.missing and "OPENAI_API_KEY" not in exc.value.missing

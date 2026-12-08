@@ -44,9 +44,14 @@ help: ## Show targets
 build: ## Build the image for this machine's platform and load it locally
 	docker buildx build --load $(BUILD_ARGS) -t $(IMAGE):$(VERSION) -t $(IMAGE):latest .
 
-run: ## Run the local image with secrets from .env (hardened flags)
+run: ## Run the local image with secrets from .env and key/token files from .local/ (hardened flags)
 	@test -f .env || { echo "error: .env not found. Create it with: cp .env.example .env"; exit 1; }
-	docker run --rm -it --env-file .env $(HARDENED) $(IMAGE):$(VERSION)
+	@test -f .local/jwt-public.pem && test -f .local/token || { \
+		echo "error: put the API's public key in .local/jwt-public.pem and an MCP token in .local/token"; exit 1; }
+	docker run --rm -it --env-file .env -p 8000:8000 \
+		-v "$(CURDIR)/.local/jwt-public.pem:/etc/eptu/auth/jwt-public.pem:ro" \
+		-v "$(CURDIR)/.local/token:/var/run/secrets/mcp/token:ro" \
+		$(HARDENED) $(IMAGE):$(VERSION)
 
 scan: ## Vulnerability + secret scan; fails on fixable CRITICAL/HIGH findings
 	$(TRIVY_SCAN) --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \

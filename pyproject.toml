@@ -1,6 +1,6 @@
 [project]
 name = "entrepataseturnos-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "Entre Patas e Turnos agent: connects to OpenAI / Claude and MCP servers"
 readme = "README.md"
 requires-python = ">=3.12"

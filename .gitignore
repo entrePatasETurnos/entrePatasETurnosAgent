@@ -235,3 +235,5 @@ reports/
 # Key material (feature 003 handles PEM keys; test keys are generated into temp dirs)
 *.pem
 *.key
+# Local key/token files mounted by `make run`
+.local/

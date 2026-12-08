@@ -6,6 +6,7 @@ environment variables. Errors carry environment-variable *names* only, never val
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -193,14 +194,28 @@ def _env_name(loc: tuple[int | str, ...]) -> str:
     return ENV_NAMES.get(head, head.upper())
 
 
+def _absent_provider_key() -> str | None:
+    """The selected provider's key variable when unset or empty (judged from the environment)."""
+    env = {k.upper(): v for k, v in os.environ.items()}
+    provider = env.get(ENV_NAMES["llm_provider"], "openai").strip().lower()
+    field = PROVIDER_KEY_FIELD.get(provider)
+    if field is None:
+        return None
+    name = ENV_NAMES[field]
+    return name if not env.get(name) else None
+
+
 def load_settings() -> Settings:
     try:
         settings = Settings()
     except ValidationError as exc:
         errors = exc.errors()
-        missing = sorted({_env_name(e["loc"]) for e in errors if e["type"] == "missing"})
-        invalid = sorted({_env_name(e["loc"]) for e in errors if e["type"] != "missing"})
-        raise ConfigError(missing=missing, invalid=invalid) from None
+        missing = {_env_name(e["loc"]) for e in errors if e["type"] == "missing"}
+        invalid = {_env_name(e["loc"]) for e in errors if e["type"] != "missing"}
+        key_name = _absent_provider_key()
+        if key_name is not None and key_name not in invalid:
+            missing.add(key_name)  # report every missing variable in one go
+        raise ConfigError(missing=sorted(missing), invalid=sorted(invalid)) from None
     if settings.api_key_for(settings.llm_provider) is None:
         field = PROVIDER_KEY_FIELD[settings.llm_provider]
         raise ConfigError(missing=[ENV_NAMES[field]], invalid=[])

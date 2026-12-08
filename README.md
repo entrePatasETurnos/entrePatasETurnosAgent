@@ -1,10 +1,19 @@
 # entrePatasETurnosAgent
 Agent for my Entre Patas e Turnos
 
+The agent is **Patu**, the assistant of the entre Patas e Turnos site. The site sends
+`POST /api/chat` with the signed-in person's API access token; the agent checks the token
+locally, then answers with a model that may look things up through the
+[entrePatasETurnosMCP](https://github.com/entrePatasETurnos/entrePatasETurnosMCP) server's **read-only** tools, always
+as that person. Changes (booking, cancelling, …) are not available in the chat yet. The contract is
+[specs/003-api-chat-endpoint/contracts/chat-api.md](specs/003-api-chat-endpoint/contracts/chat-api.md).
+
 ## Run with Docker
 
 ```bash
-cp .env.example .env   # add your OPENAI_API_KEY; .env is never committed or baked into the image
+cp .env.example .env   # add your OPENAI_API_KEY and LLM_MODEL; .env is never committed or baked in
+mkdir -p .local        # the API's public key and an MCP token file, mounted read-only by make run
+cp /path/to/jwt-public.pem .local/jwt-public.pem && echo dev-token > .local/token
 make build
 make run
 ```
