@@ -14,10 +14,10 @@ def create_provider(settings: Settings) -> LLMProvider:
     if settings.llm_provider == "anthropic":
         from entrepataseturnos_agent.llm.anthropic_adapter import AnthropicProvider
 
-        return AnthropicProvider(key)
+        return AnthropicProvider(key, model=settings.llm_model)
     from entrepataseturnos_agent.llm.openai_adapter import OpenAIProvider
 
-    return OpenAIProvider(key)
+    return OpenAIProvider(key, model=settings.llm_model)
 
 
 __all__ = ["LLMProvider", "create_provider"]

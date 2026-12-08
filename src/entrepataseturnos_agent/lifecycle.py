@@ -10,18 +10,24 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
+from entrepataseturnos_agent.chat.service import ChatLimitsConfig, ChatService
 from entrepataseturnos_agent.config import ConfigError, Settings, load_settings
 from entrepataseturnos_agent.llm import create_provider
 from entrepataseturnos_agent.llm.port import (
     LLMProvider,
     ProviderAuthError,
+    ProviderModelError,
     ProviderUnavailableError,
 )
 from entrepataseturnos_agent.log import get_logger, register_secret
+from entrepataseturnos_agent.tools.catalog import ToolCatalog
+from entrepataseturnos_agent.tools.client import McpClient, build_http_client
+from entrepataseturnos_agent.tools.registry import ENTREPATAS_MCP
 from entrepataseturnos_agent.web.app import AppDeps, ServingState, create_app
 from entrepataseturnos_agent.web.auth import JwtVerifier
+from entrepataseturnos_agent.web.schemas import ChatLimits
 from entrepataseturnos_agent.web.server import AgentServer, BindError
 
 EXIT_OK = 0
@@ -60,6 +66,9 @@ def run(
             except ProviderAuthError:
                 log.error("provider.auth_failed", extra=fields)
                 return EXIT_AUTH
+            except ProviderModelError:
+                log.error("config.invalid", extra={"missing": [], "invalid": ["LLM_MODEL"]})
+                return EXIT_CONFIG
             except ProviderUnavailableError as exc:
                 log.error("provider.unavailable", extra={**fields, "attempts": exc.attempts})
                 return EXIT_UNAVAILABLE
@@ -68,7 +77,34 @@ def run(
 
         state = ServingState()
         verifier = JwtVerifier(settings.jwt_public_key, settings.auth_jwt_issuer)
-        app = create_app(AppDeps(state=state, verifier=verifier))
+        # Built here but never contacted before the first chat: the agent starts and stays
+        # ready while the MCP server is down (FR-019).
+        mcp = McpClient(
+            settings.mcp_url, ENTREPATAS_MCP, build_http_client(settings.mcp_token_file)
+        )
+        chat = ChatService(
+            provider,
+            settings.llm_model,
+            mcp,
+            ToolCatalog(mcp),
+            ChatLimitsConfig(
+                max_tool_calls=settings.max_tool_calls,
+                tool_timeout_seconds=settings.tool_timeout_seconds,
+                tool_result_max_bytes=settings.tool_result_max_bytes,
+                model_timeout_seconds=settings.model_timeout_seconds,
+                request_deadline_seconds=settings.request_deadline_seconds,
+                max_output_tokens=settings.max_output_tokens,
+            ),
+        )
+        app = create_app(
+            AppDeps(
+                state=state,
+                verifier=verifier,
+                chat=chat,
+                limits=ChatLimits(settings.max_message_chars, settings.max_history_turns),
+                max_concurrent_chats=settings.max_concurrent_chats,
+            )
+        )
 
         def on_started(port: int) -> None:
             log.info("http.listening", extra={"port": port})
@@ -87,7 +123,7 @@ def run(
             on_stopping=on_stopping,
         )
         try:
-            asyncio.run(_serve(server, stop_event))
+            asyncio.run(_serve(server, stop_event, closers=[mcp.aclose, _closer(provider)]))
         except BindError:
             log.error("http.bind_failed", extra={"port": settings.http_port})
             return EXIT_CRASH
@@ -99,18 +135,37 @@ def run(
         return EXIT_CRASH
 
 
-async def _serve(server: AgentServer, stop_event: threading.Event | None) -> None:
-    if stop_event is None:
-        await server.serve()
-        return
+def _closer(provider: LLMProvider) -> Callable[[], Awaitable[None]]:
+    async def close() -> None:
+        aclose = getattr(provider, "aclose", None)
+        if aclose is not None:
+            await aclose()
 
-    async def watch() -> None:
-        while not stop_event.is_set() and not server.should_exit:
-            await asyncio.sleep(0.05)
-        server.request_stop()
+    return close
 
-    watcher = asyncio.create_task(watch())
+
+async def _serve(
+    server: AgentServer,
+    stop_event: threading.Event | None,
+    closers: list[Callable[[], Awaitable[None]]] | None = None,
+) -> None:
+    watcher: asyncio.Task[None] | None = None
+    if stop_event is not None:
+
+        async def watch() -> None:
+            while not stop_event.is_set() and not server.should_exit:
+                await asyncio.sleep(0.05)
+            server.request_stop()
+
+        watcher = asyncio.create_task(watch())
     try:
         await server.serve()
     finally:
-        watcher.cancel()
+        if watcher is not None:
+            watcher.cancel()
+        # After the drain: close the HTTP clients of the MCP server and the model provider.
+        for close in closers or []:
+            try:
+                await close()
+            except Exception:  # noqa: S110  # nosec B110 - best effort at shutdown
+                pass

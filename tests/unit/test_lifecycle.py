@@ -14,13 +14,21 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
 from entrepataseturnos_agent import lifecycle
 from entrepataseturnos_agent.config import ConfigError, Settings
-from entrepataseturnos_agent.llm.port import ProviderAuthError, ProviderUnavailableError
+from entrepataseturnos_agent.llm.port import (
+    ExchangeItem,
+    ModelTurn,
+    ProviderAuthError,
+    ProviderModelError,
+    ProviderUnavailableError,
+    ToolSpec,
+)
 from entrepataseturnos_agent.log import configure_logging
 from tests.support import DECOY_OPENAI, make_settings
 
@@ -39,7 +47,15 @@ class FakeProvider:
         if self.outcome is not None:
             raise self.outcome
 
-    async def complete(self, *args: object, **kwargs: object) -> object:  # pragma: no cover
+    async def complete(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        *,
+        max_output_tokens: int,
+        timeout: float,
+    ) -> ModelTurn:  # pragma: no cover
         raise AssertionError("not used by lifecycle tests")
 
 
@@ -143,6 +159,14 @@ def test_auth_failure_exits_3(out: io.StringIO, tmp_path: Path) -> None:
     last = events(out)[-1]
     assert last["event"] == "provider.auth_failed"
     assert last["provider"] == "openai"
+
+
+def test_unknown_model_is_a_config_error(out: io.StringIO, tmp_path: Path) -> None:
+    assert run(FakeProvider(ProviderModelError("openai")), settings(tmp_path)) == 2
+    last = events(out)[-1]
+    assert last["event"] == "config.invalid"
+    assert last["invalid"] == ["LLM_MODEL"]
+    assert last["missing"] == []
 
 
 def test_unavailable_exits_4(out: io.StringIO, tmp_path: Path) -> None:

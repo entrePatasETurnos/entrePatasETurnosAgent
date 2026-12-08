@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import jwt
 from cryptography.hazmat.primitives import serialization
@@ -84,3 +84,15 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
     values: dict[str, Any] = dict(agent_env(tmp_path))
     values.update(overrides)
     return Settings.model_validate(values)
+
+
+if TYPE_CHECKING:
+    from entrepataseturnos_agent.web.auth import CallerIdentity
+
+
+def caller(sub: str = "42") -> CallerIdentity:
+    """A verified CallerIdentity for ``sub``, with a real signed token."""
+    from entrepataseturnos_agent.web.auth import JwtVerifier
+
+    verifier = JwtVerifier(rsa_key().public_key(), ISSUER)
+    return verifier.verify(sign(sub=sub))

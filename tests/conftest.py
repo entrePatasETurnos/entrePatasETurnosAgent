@@ -4,6 +4,8 @@ from collections.abc import Iterator
 
 import pytest
 
+from tests.contract.mcp_stub import StubMcp, serve
+
 AGENT_ENV_VARS = (
     "LLM_PROVIDER",
     "OPENAI_API_KEY",
@@ -41,3 +43,10 @@ def clean_agent_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for name in AGENT_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
     yield
+
+
+@pytest.fixture
+def mcp_stub() -> Iterator[StubMcp]:
+    """A running MCP stub (see tests/contract/mcp_stub.py); tweak it before the first call."""
+    with serve(StubMcp()) as stub:
+        yield stub
