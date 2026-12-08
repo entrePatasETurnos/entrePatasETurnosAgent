@@ -71,5 +71,7 @@ ENV PATH="/app/.venv/bin:${PATH}" \
 WORKDIR /app
 USER 10001:10001
 STOPSIGNAL SIGTERM
+# Health endpoint: GET /healthz (200 when READY, 503 otherwise). Port set by AGENT_PORT.
+EXPOSE 8000
 
 ENTRYPOINT ["python", "-m", "entrepataseturnos_agent"]

@@ -8,6 +8,8 @@ import os
 import signal
 import threading
 import time
+import urllib.error
+import urllib.request
 
 import pytest
 
@@ -43,10 +45,29 @@ def events(buf: io.StringIO) -> list[dict[str, object]]:
     return [json.loads(line) for line in buf.getvalue().splitlines() if line]
 
 
-def settings(verify: bool = True) -> Settings:
+def settings(verify: bool = True, port: int = 0) -> Settings:
+    # Port 0: the OS picks a free port, so tests never clash with each other or a local agent.
     return Settings.model_validate(
-        {"OPENAI_API_KEY": DECOY_KEY, "AGENT_VERIFY_CREDENTIALS": verify}
+        {"OPENAI_API_KEY": DECOY_KEY, "AGENT_VERIFY_CREDENTIALS": verify, "AGENT_PORT": port}
     )
+
+
+def healthz_status(port: int) -> int:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as resp:  # noqa: S310
+            return int(resp.status)
+    except urllib.error.HTTPError as exc:
+        return exc.code
+
+
+def wait_for_event(buf: io.StringIO, name: str, timeout: float = 5) -> dict[str, object]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        found = [e for e in events(buf) if e["event"] == name]
+        if found:
+            return found[0]
+        time.sleep(0.02)
+    raise AssertionError(f"event {name} not logged within {timeout}s")
 
 
 def run(
@@ -72,6 +93,7 @@ def test_happy_path_events_and_exit_zero(out: io.StringIO) -> None:
     names = [e["event"] for e in events(out)]
     assert names == [
         "agent.starting",
+        "http.listening",
         "provider.verifying",
         "agent.ready",
         "agent.stopping",
@@ -147,3 +169,46 @@ def test_signal_triggers_graceful_stop(out: io.StringIO, signum: signal.Signals)
     stopping = [e for e in events(out) if e["event"] == "agent.stopping"]
     assert stopping[0]["signal"] == signum.name
     assert signal.getsignal(signum) is previous, "previous handler must be restored"
+
+
+def test_healthz_503_while_verifying_200_when_ready(out: io.StringIO) -> None:
+    release = threading.Event()
+
+    class SlowProvider(FakeProvider):
+        def verify_credentials(self) -> None:
+            release.wait(timeout=5)
+
+    stop = threading.Event()
+    result: list[int] = []
+    t = threading.Thread(target=lambda: result.append(run(SlowProvider(), settings(), stop)))
+    t.start()
+    try:
+        port = int(str(wait_for_event(out, "http.listening")["port"]))
+        assert port > 0
+        assert healthz_status(port) == 503, "not ready until credentials are verified"
+        release.set()
+        wait_for_event(out, "agent.ready")
+        assert healthz_status(port) == 200
+    finally:
+        release.set()
+        stop.set()
+        t.join(timeout=5)
+    assert result == [0]
+    with pytest.raises(urllib.error.URLError):
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1)  # noqa: S310
+
+
+def test_port_in_use_exits_1(out: io.StringIO) -> None:
+    import socket
+
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        cfg = Settings.model_validate(
+            {"OPENAI_API_KEY": DECOY_KEY, "AGENT_HOST": "127.0.0.1", "AGENT_PORT": port}
+        )
+        assert run(FakeProvider(), cfg) == lifecycle.EXIT_CRASH
+    last = events(out)[-1]
+    assert last["event"] == "http.bind_failed"
+    assert last["port"] == port

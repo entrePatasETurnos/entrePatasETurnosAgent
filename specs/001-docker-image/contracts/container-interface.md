@@ -13,7 +13,7 @@ docker run [--env-file .env] [-e VAR=value ...] \
 
 - Entrypoint: `python -m entrepataseturnos_agent` (exec form). No arguments are required.
 - Run-as: UID/GID `10001`. The image MUST work with a read-only root filesystem.
-- Exposed ports: none (this release has no network listener).
+- Exposed ports: `8000/tcp` (HTTP health endpoint, see below). Since `0.2.0`.
 - Volumes: none required.
 
 ## Environment variables
@@ -25,15 +25,30 @@ docker run [--env-file .env] [-e VAR=value ...] \
 | `ANTHROPIC_API_KEY` | when `LLM_PROVIDER=anthropic` | secret | — |
 | `AGENT_VERIFY_CREDENTIALS` | no | `true`, `false` | `true` |
 | `LOG_LEVEL` | no | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
+| `AGENT_PORT` | no | `0`–`65535` | `8000` |
+| `AGENT_HOST` | no | bind address | `0.0.0.0` |
 
 No variable is ever echoed by value in output.
+
+## Health endpoint
+
+`GET /healthz` (also `HEAD`) on `AGENT_HOST:AGENT_PORT`. The listener starts right after the
+configuration is validated, before credential verification.
+
+| State | Status | Body |
+|-------|--------|------|
+| VERIFYING | 503 | `{"status":"unavailable"}` |
+| READY | 200 | `{"status":"ok"}` |
+| STOPPING | 503 | `{"status":"unavailable"}` |
+
+Any other path returns 404. Requests are not logged.
 
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Graceful stop after SIGTERM/SIGINT |
-| 1 | Unexpected internal error |
+| 1 | Unexpected internal error, or the health port could not be bound |
 | 2 | Configuration invalid or required setting missing |
 | 3 | Provider rejected the credentials |
 | 4 | Provider unreachable after retries |
@@ -57,6 +72,8 @@ Lifecycle events, in order:
 |-------|-------|--------------|
 | `agent.starting` | INFO | — |
 | `config.invalid` | ERROR | `missing` / `invalid`: list of env-var **names** |
+| `http.listening` | INFO | `port` |
+| `http.bind_failed` | ERROR | `port` |
 | `provider.verifying` | INFO | `provider` |
 | `provider.verify_skipped` | WARNING | `provider` |
 | `provider.auth_failed` | ERROR | `provider` |

@@ -20,6 +20,8 @@ ENV_NAMES: dict[str, str] = {
     "anthropic_api_key": "ANTHROPIC_API_KEY",
     "verify_credentials": "AGENT_VERIFY_CREDENTIALS",
     "log_level": "LOG_LEVEL",
+    "http_host": "AGENT_HOST",
+    "http_port": "AGENT_PORT",
 }
 PROVIDER_KEY_FIELD: dict[str, str] = {
     "openai": "openai_api_key",
@@ -54,6 +56,12 @@ class Settings(BaseSettings):
     )
     verify_credentials: bool = Field(default=True, validation_alias=_env("verify_credentials"))
     log_level: LogLevel = Field(default="INFO", validation_alias=_env("log_level"))
+    # All interfaces by default: the kubelet probes the pod IP, not loopback.
+    http_host: str = Field(
+        default="0.0.0.0",  # noqa: S104  # nosec B104
+        validation_alias=_env("http_host"),
+    )
+    http_port: int = Field(default=8000, ge=0, le=65535, validation_alias=_env("http_port"))
 
     @field_validator("llm_provider", mode="before")
     @classmethod

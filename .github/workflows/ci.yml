@@ -114,6 +114,11 @@ jobs:
             echo "Set them under Settings -> Secrets and variables -> Actions (see docs/ci.md)." >&2
             exit 1
           fi
+          # Catch pasted whitespace or a stray scheme/tag: the value must be a bare `namespace/name`.
+          if ! [[ "$DOCKERHUB_IMAGE" =~ ^[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+            echo "::error::repository variable DOCKERHUB_IMAGE must be exactly 'namespace/name' (lowercase, no spaces, scheme or tag)"
+            exit 1
+          fi
 
   # ----------------------------------------------------------------------------------------------
   checks:
