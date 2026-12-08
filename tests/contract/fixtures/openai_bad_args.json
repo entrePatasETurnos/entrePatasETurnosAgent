@@ -1,0 +1,5 @@
+{"id": "chatcmpl-scrubbed", "object": "chat.completion", "created": 1765000000, "model": "decoy-model-1",
+ "choices": [{"index": 0, "finish_reason": "tool_calls", "logprobs": null,
+   "message": {"role": "assistant", "content": null, "refusal": null, "tool_calls": [
+     {"id": "call_c1", "type": "function", "function": {"name": "pets_get", "arguments": "{\"id\": 3"}}]}}],
+ "usage": {"prompt_tokens": 700, "completion_tokens": 12, "total_tokens": 712}}

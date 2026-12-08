@@ -1,0 +1,4 @@
+{"id": "chatcmpl-scrubbed", "object": "chat.completion", "created": 1765000000, "model": "decoy-model-1",
+ "choices": [{"index": 0, "finish_reason": "stop", "logprobs": null,
+   "message": {"role": "assistant", "content": "Olá! Como posso ajudar?", "refusal": null}}],
+ "usage": {"prompt_tokens": 812, "completion_tokens": 9, "total_tokens": 821}}

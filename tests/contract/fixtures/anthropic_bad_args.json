@@ -1,0 +1,4 @@
+{"id": "msg_scrubbed", "type": "message", "role": "assistant", "model": "decoy-model-1",
+ "content": [{"type": "tool_use", "id": "toolu_c1", "name": "pets_get", "input": "{\"id\": 3"}],
+ "stop_reason": "tool_use", "stop_sequence": null,
+ "usage": {"input_tokens": 700, "output_tokens": 12}}

@@ -1,12 +1,19 @@
 """Contract for the LLMProvider port (data-model.md)."""
 
+from collections.abc import Sequence
+
 import pytest
 
 from entrepataseturnos_agent.llm.port import (
+    ExchangeItem,
     LLMProvider,
+    ModelTurn,
     ProviderAuthError,
     ProviderError,
+    ProviderModelError,
+    ProviderRequestError,
     ProviderUnavailableError,
+    ToolSpec,
 )
 
 
@@ -20,6 +27,17 @@ class FakeProvider:
         if self.outcome is not None:
             raise self.outcome
 
+    async def complete(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        *,
+        max_output_tokens: int,
+        timeout: float,
+    ) -> ModelTurn:
+        return ModelTurn(text="ok")
+
 
 def test_fake_satisfies_protocol() -> None:
     assert isinstance(FakeProvider(), LLMProvider)
@@ -32,6 +50,8 @@ def test_success_returns_none() -> None:
 def test_errors_are_provider_errors() -> None:
     assert issubclass(ProviderAuthError, ProviderError)
     assert issubclass(ProviderUnavailableError, ProviderError)
+    assert issubclass(ProviderRequestError, ProviderError)
+    assert issubclass(ProviderModelError, ProviderError)
 
 
 def test_auth_error_carries_provider_without_secret() -> None:

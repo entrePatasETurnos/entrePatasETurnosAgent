@@ -1,0 +1,5 @@
+{"id": "msg_scrubbed", "type": "message", "role": "assistant", "model": "decoy-model-1",
+ "content": [{"type": "tool_use", "id": "toolu_a1", "name": "stays_free_dates",
+              "input": {"start": "2027-01-01", "end": "2027-01-31"}}],
+ "stop_reason": "tool_use", "stop_sequence": null,
+ "usage": {"input_tokens": 900, "output_tokens": 30}}

@@ -1,15 +1,23 @@
 [project]
 name = "entrepataseturnos-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "Entre Patas e Turnos agent: connects to OpenAI / Claude and MCP servers"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.17",
+    "anyio>=4.16",
     "httpx2>=2.18",
+    "jsonschema>=4.20",
+    # Official MCP SDK (constitution: MCP client). The packages below it are its own
+    # dependencies, declared because the agent imports them directly (spec 003 research R1/R3).
+    "mcp==2.3.0",
     "openai>=3.65",
     "pydantic>=2.7",
     "pydantic-settings>=2.4",
+    "pyjwt[crypto]>=2.10.1",
+    "starlette>=1.10",
+    "uvicorn>=0.54",
 ]
 
 [project.scripts]
@@ -23,6 +31,7 @@ dev = [
     "pre-commit>=3.8",
     "pytest>=8.3",
     "ruff>=0.6",
+    "types-jsonschema>=4.20",
 ]
 
 [build-system]
@@ -43,6 +52,8 @@ select = ["E", "F", "I", "B", "S", "UP"]
 [tool.ruff.lint.per-file-ignores]
 # Tests use assert, subprocess (to drive docker) and docker --tmpfs /tmp flags by design.
 "tests/**" = ["S101", "S603", "S607", "S105", "S106", "S108"]
+# Prompt prose, kept verbatim (Patu's instructions must equal the MCP server's contract text).
+"src/entrepataseturnos_agent/chat/prompt.py" = ["E501"]
 
 [tool.mypy]
 strict = true

@@ -13,10 +13,11 @@ from entrepataseturnos_agent.llm.openai_adapter import OpenAIProvider
 from entrepataseturnos_agent.llm.port import (
     LLMProvider,
     ProviderAuthError,
+    ProviderModelError,
     ProviderUnavailableError,
 )
 
-from .adapter_harness import Recorder
+from .adapter_harness import MODEL, Recorder
 
 DECOY_KEY = "sk-decoy-contract-0000000000"  # noqa: S105 - decoy test value
 
@@ -24,11 +25,15 @@ Factory = Callable[[Recorder, list[float]], LLMProvider]
 
 
 def make_openai(rec: Recorder, sleeps: list[float]) -> LLMProvider:
-    return OpenAIProvider(SecretStr(DECOY_KEY), http_client=rec.client(), sleep=sleeps.append)
+    return OpenAIProvider(
+        SecretStr(DECOY_KEY), model=MODEL, http_client=rec.client(), sleep=sleeps.append
+    )
 
 
 def make_anthropic(rec: Recorder, sleeps: list[float]) -> LLMProvider:
-    return AnthropicProvider(SecretStr(DECOY_KEY), http_client=rec.client(), sleep=sleeps.append)
+    return AnthropicProvider(
+        SecretStr(DECOY_KEY), model=MODEL, http_client=rec.client(), sleep=sleeps.append
+    )
 
 
 ADAPTERS = [
@@ -46,7 +51,7 @@ def test_success(factory: Factory, name: str) -> None:
     provider.verify_credentials()
     assert len(rec.requests) == 1
     assert rec.requests[0].method == "GET"
-    assert rec.requests[0].url.path.endswith("/models")
+    assert rec.requests[0].url.path.endswith(f"/models/{MODEL}")
     assert rec.requests[0].url.scheme == "https"
 
 
@@ -90,12 +95,21 @@ def test_recovers_after_transient_failure(factory: Factory, name: str) -> None:
 
 @pytest.mark.parametrize("factory,name", ADAPTERS)
 def test_other_client_error_is_unavailable_without_retry(factory: Factory, name: str) -> None:
-    rec = Recorder(404)
+    rec = Recorder(400)
     with pytest.raises(ProviderUnavailableError) as exc:
         factory(rec, []).verify_credentials()
     assert exc.value.attempts == 1
 
 
+@pytest.mark.parametrize("factory,name", ADAPTERS)
+def test_unknown_model_is_a_model_error(factory: Factory, name: str) -> None:
+    rec = Recorder(404)
+    with pytest.raises(ProviderModelError) as exc:
+        factory(rec, []).verify_credentials()
+    assert exc.value.provider == name
+    assert len(rec.requests) == 1
+
+
 def test_default_timeout_is_ten_seconds() -> None:
-    assert OpenAIProvider(SecretStr(DECOY_KEY)).timeout == 10.0
-    assert AnthropicProvider(SecretStr(DECOY_KEY)).timeout == 10.0
+    assert OpenAIProvider(SecretStr(DECOY_KEY), model=MODEL).timeout == 10.0
+    assert AnthropicProvider(SecretStr(DECOY_KEY), model=MODEL).timeout == 10.0
