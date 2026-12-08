@@ -1,0 +1,7 @@
+# Reviewed false positives in git history (gitleaks fingerprints: commit:file:rule:line).
+# Each entry needs a justification. Never add a real secret here: revoke and rotate it instead.
+
+# A decoy JWT used by a contract test. Decoded it is {"alg":"RS256"}.{"sub":"42"}."signature": not a
+# credential, signed by nothing. Removed from the file in the next commit (the test now signs a token
+# at run time); this entry only covers the old commit, which stays in history.
+a72715a1b13ba144af2bb29a7ac0379a69c46547:tests/contract/test_adapters_tools.py:generic-api-key:33
