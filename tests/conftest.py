@@ -1,9 +1,11 @@
 """Shared fixtures. Tests never read a real .env; they only use decoy values."""
 
+import io
 from collections.abc import Iterator
 
 import pytest
 
+from entrepataseturnos_agent.log import configure_logging
 from tests.contract.mcp_stub import StubMcp, serve
 
 AGENT_ENV_VARS = (
@@ -50,3 +52,11 @@ def mcp_stub() -> Iterator[StubMcp]:
     """A running MCP stub (see tests/contract/mcp_stub.py); tweak it before the first call."""
     with serve(StubMcp()) as stub:
         yield stub
+
+
+@pytest.fixture
+def logs() -> io.StringIO:
+    """Captures the agent's JSON log lines."""
+    buf = io.StringIO()
+    configure_logging("DEBUG", stream=buf)
+    return buf

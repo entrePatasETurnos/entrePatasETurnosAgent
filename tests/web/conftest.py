@@ -14,7 +14,6 @@ from starlette.applications import Starlette
 from starlette.types import ASGIApp
 
 from entrepataseturnos_agent.chat.service import ChatLimitsConfig, ChatService
-from entrepataseturnos_agent.log import configure_logging
 from entrepataseturnos_agent.tools.catalog import ToolCatalog
 from entrepataseturnos_agent.tools.client import McpClient, build_http_client
 from entrepataseturnos_agent.tools.registry import ENTREPATAS_MCP
@@ -23,13 +22,6 @@ from entrepataseturnos_agent.web.auth import JwtVerifier
 from tests.contract.mcp_stub import StubMcp
 from tests.fakes import FakeModel
 from tests.support import ISSUER, MODEL, rsa_key, sign
-
-
-@pytest.fixture
-def logs() -> io.StringIO:
-    buf = io.StringIO()
-    configure_logging("DEBUG", stream=buf)
-    return buf
 
 
 @pytest.fixture
