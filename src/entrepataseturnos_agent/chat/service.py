@@ -162,7 +162,7 @@ class ChatService:
         stack: AsyncExitStack,
     ) -> ChatOutcome:
         entry = await self._catalog.get(budget.time_left(self._cfg.tool_timeout_seconds))
-        system = system_prompt(entry.instructions)
+        system = system_prompt(entry.instructions, tools_available=entry.fetched)
         exchange: list[ExchangeItem] = [Turn(t.role, t.text) for t in request.history]
         exchange.append(Turn("user", request.message))
         session: McpSession | None = None

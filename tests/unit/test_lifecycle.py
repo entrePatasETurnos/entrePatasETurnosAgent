@@ -17,6 +17,8 @@ import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 
+import anyio
+import httpx2 as httpx
 import pytest
 
 from entrepataseturnos_agent import lifecycle
@@ -30,7 +32,8 @@ from entrepataseturnos_agent.llm.port import (
     ToolSpec,
 )
 from entrepataseturnos_agent.log import configure_logging
-from tests.support import DECOY_OPENAI, make_settings
+from tests.fakes import FakeModel
+from tests.support import DECOY_OPENAI, make_settings, sign
 
 pytestmark = pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 
@@ -244,3 +247,105 @@ def test_signal_triggers_graceful_stop_and_exit_zero(
     assert stopping[0]["signal"] == signum.name
     assert names(out)[-1] == "agent.stopped"
     assert signal.getsignal(signum) is previous, "previous handler must be restored"
+
+
+# --- draining with a chat in flight (User Story 5, T046) ----------------------------------------
+
+
+def _slow_model(seconds: float) -> FakeModel:
+    async def slow(*_: object) -> ModelTurn:
+        await anyio.sleep(seconds)
+        return ModelTurn(text="Resposta completa.")
+
+    return FakeModel(respond=slow)
+
+
+def _start_chat(port: int, outcome: list[object]) -> threading.Thread:
+    def go() -> None:
+        try:
+            resp = httpx.post(
+                f"http://127.0.0.1:{port}/api/chat",
+                json={"message": "oi"},
+                headers={"Authorization": f"Bearer {sign()}"},
+                timeout=30,
+            )
+            outcome.append(resp)
+        except httpx.HTTPError as exc:
+            outcome.append(exc)
+
+    thread = threading.Thread(target=go, daemon=True)
+    thread.start()
+    return thread
+
+
+def _run_agent(
+    model: FakeModel, cfg: Settings, **kwargs: object
+) -> tuple[threading.Thread, threading.Event, list[int]]:
+    stop = threading.Event()
+    result: list[int] = []
+
+    def go() -> None:
+        result.append(
+            lifecycle.run(
+                load=lambda: cfg,
+                provider_factory=lambda _s: model,
+                stop_event=stop,
+                install_signals=False,
+                **kwargs,  # type: ignore[arg-type]
+            )
+        )
+
+    thread = threading.Thread(target=go, daemon=True)
+    thread.start()
+    return thread, stop, result
+
+
+def test_drain_lets_the_chat_in_flight_finish(out: io.StringIO, tmp_path: Path) -> None:
+    model = _slow_model(2.0)
+    agent, stop, result = _run_agent(model, settings(tmp_path))
+    port = int(str(wait_for_event(out, "http.listening")["port"]))
+    outcome: list[object] = []
+    chat = _start_chat(port, outcome)
+    deadline = time.monotonic() + 5
+    while not model.calls and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert model.calls, "the chat reached the model"
+
+    stop.set()  # what SIGTERM does: drain
+    wait_for_event(out, "agent.stopping")
+    try:
+        status = healthz(port)
+    except OSError:
+        status = 0  # listener already closed: also "not ready"
+    assert status in (0, 503)
+
+    chat.join(timeout=10)
+    agent.join(timeout=10)
+    assert isinstance(outcome[0], httpx.Response), outcome
+    assert outcome[0].status_code == 200
+    assert outcome[0].json()["reply"]["text"] == "Resposta completa."
+    assert result == [0]
+    seen = names(out)
+    assert seen.index("chat.completed") < seen.index("agent.stopped")
+    assert seen[-1] == "agent.stopped"
+
+
+def test_drain_timeout_cuts_a_long_chat_and_still_exits_zero(
+    out: io.StringIO, tmp_path: Path
+) -> None:
+    model = _slow_model(20.0)
+    agent, stop, result = _run_agent(model, settings(tmp_path), graceful_shutdown_seconds=1)
+    port = int(str(wait_for_event(out, "http.listening")["port"]))
+    outcome: list[object] = []
+    chat = _start_chat(port, outcome)
+    deadline = time.monotonic() + 5
+    while not model.calls and time.monotonic() < deadline:
+        time.sleep(0.02)
+    started = time.monotonic()
+    stop.set()
+    agent.join(timeout=10)
+    chat.join(timeout=10)
+    assert result == [0]
+    assert time.monotonic() - started < 5
+    assert not (isinstance(outcome[0], httpx.Response) and outcome[0].status_code == 200)
+    assert names(out)[-1] == "agent.stopped"

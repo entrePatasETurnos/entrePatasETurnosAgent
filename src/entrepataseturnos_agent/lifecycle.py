@@ -28,7 +28,7 @@ from entrepataseturnos_agent.tools.registry import ENTREPATAS_MCP
 from entrepataseturnos_agent.web.app import AppDeps, ServingState, create_app
 from entrepataseturnos_agent.web.auth import JwtVerifier
 from entrepataseturnos_agent.web.schemas import ChatLimits
-from entrepataseturnos_agent.web.server import AgentServer, BindError
+from entrepataseturnos_agent.web.server import GRACEFUL_SHUTDOWN_SECONDS, AgentServer, BindError
 
 EXIT_OK = 0
 EXIT_CRASH = 1
@@ -43,6 +43,7 @@ def run(
     provider_factory: Callable[[Settings], LLMProvider] = create_provider,
     stop_event: threading.Event | None = None,
     install_signals: bool = True,
+    graceful_shutdown_seconds: int = GRACEFUL_SHUTDOWN_SECONDS,
 ) -> int:
     log = get_logger()
     try:
@@ -119,6 +120,7 @@ def run(
             port=settings.http_port,
             state=state,
             install_signals=install_signals,
+            graceful_shutdown_seconds=graceful_shutdown_seconds,
             on_started=on_started,
             on_stopping=on_stopping,
         )

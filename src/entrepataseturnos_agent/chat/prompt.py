@@ -49,8 +49,17 @@ _CLOSE = "</tool_result"
 _CLOSE_ESCAPED = "<\\/tool_result"
 
 
-def system_prompt(instructions: str) -> str:
-    return f"{AGENT_POLICY}\n\n# Patu\n\n{instructions}"
+TOOLS_UNAVAILABLE = """\
+# Right now
+
+The booking system cannot be reached at the moment, so you cannot look anything up. Do not guess \
+dates, times, pets or requests: say the service is temporarily unavailable and suggest trying again \
+in a few minutes."""
+
+
+def system_prompt(instructions: str, *, tools_available: bool = True) -> str:
+    prompt = f"{AGENT_POLICY}\n\n# Patu\n\n{instructions}"
+    return prompt if tools_available else f"{prompt}\n\n{TOOLS_UNAVAILABLE}"
 
 
 def escape_payload(payload: str) -> str:

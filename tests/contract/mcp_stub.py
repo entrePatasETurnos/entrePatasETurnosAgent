@@ -60,6 +60,8 @@ class StubMcp:
     accepted_tokens: set[str] | None = None
     # name -> callable(arguments) returning the tool's result (overrides the default)
     results: dict[str, Callable[[dict[str, Any]], Any]] = field(default_factory=dict)
+    # called each time the stub answers 401 (e.g. to "rotate" the token file meanwhile)
+    on_unauthorized: Callable[[], None] | None = None
     url: str = ""
 
     def rpc_count(self, method: str) -> int:
@@ -171,6 +173,8 @@ class StubMcp:
             token = (record.authorization or "").removeprefix("Bearer ")
             if self.accepted_tokens is not None and token not in self.accepted_tokens:
                 record.status = 401
+                if self.on_unauthorized is not None:
+                    self.on_unauthorized()
                 await send(
                     {
                         "type": "http.response.start",
