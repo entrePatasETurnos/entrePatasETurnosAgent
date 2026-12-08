@@ -12,6 +12,7 @@ from types import FrameType
 from typing import Any
 
 from entrepataseturnos_agent.config import ConfigError, Settings, load_settings
+from entrepataseturnos_agent.health import HealthServer
 from entrepataseturnos_agent.llm import create_provider
 from entrepataseturnos_agent.llm.port import (
     LLMProvider,
@@ -40,6 +41,7 @@ def run(
     stop = stop_event or threading.Event()
     received: list[str] = []
     previous: dict[signal.Signals, Any] = {}
+    health: HealthServer | None = None
 
     def on_signal(signum: int, _frame: FrameType | None) -> None:
         received.append(signal.Signals(signum).name)
@@ -60,6 +62,15 @@ def run(
             register_secret(key.get_secret_value() if key else None)
         log.setLevel(settings.log_level)
 
+        # Listen before verifying, so probes get 503 (not "connection refused") meanwhile.
+        try:
+            health = HealthServer(settings.http_host, settings.http_port)
+        except OSError:
+            log.error("http.bind_failed", extra={"port": settings.http_port})
+            return EXIT_CRASH
+        health.start()
+        log.info("http.listening", extra={"port": health.port})
+
         provider = provider_factory(settings)
         fields = {"provider": provider.name}
         if settings.verify_credentials:
@@ -75,10 +86,12 @@ def run(
         else:
             log.warning("provider.verify_skipped", extra=fields)
 
+        health.ready.set()
         log.info("agent.ready", extra=fields)
         # Short waits keep the main thread responsive to signal handlers.
         while not stop.wait(timeout=0.5):
             pass
+        health.ready.clear()
         log.info("agent.stopping", extra={"signal": received[0] if received else None})
         log.info("agent.stopped")
         return EXIT_OK
@@ -87,5 +100,7 @@ def run(
         log.exception("agent.crashed")
         return EXIT_CRASH
     finally:
+        if health is not None:
+            health.close()
         for sig, handler in previous.items():
             signal.signal(sig, handler)

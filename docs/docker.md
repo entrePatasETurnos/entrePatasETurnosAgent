@@ -28,6 +28,8 @@ so no `.env*` file can reach the build. Secrets are passed only at run time.
 | `ANTHROPIC_API_KEY` | when provider is `anthropic` | — | leave empty otherwise |
 | `AGENT_VERIFY_CREDENTIALS` | no | `true` | checks the key at startup (no tokens used) |
 | `LOG_LEVEL` | no | `INFO` | `DEBUG` … `CRITICAL` |
+| `AGENT_PORT` | no | `8000` | port of the `/healthz` endpoint |
+| `AGENT_HOST` | no | `0.0.0.0` | bind address of the `/healthz` endpoint |
 
 ## 2. Build and run locally
 
@@ -43,6 +45,10 @@ docker run --rm --env-file .env \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
   entrepataseturnos/entrepataseturnos-agent:<version>
 ```
+
+`GET /healthz` on port 8000 returns `200 {"status":"ok"}` once the agent is READY, and `503`
+while it is still verifying credentials or stopping. Point Kubernetes startup, readiness and
+liveness probes at it. Add `-p 8000:8000` to reach it from the host.
 
 Logs are JSON lines on stdout, and secrets are redacted. Stop the agent with Ctrl-C or
 `docker stop`; it exits with code 0 within 10 seconds.
