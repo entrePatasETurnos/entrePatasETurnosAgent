@@ -196,7 +196,7 @@ success; SIGTERM during a slow chat → it completes, `/healthz` `503` meanwhile
 - [X] T055 Bump the version to `0.3.0` in `pyproject.toml` and refresh `uv.lock` (`uv lock`) (research R13)
 - [ ] T056 Run all gates locally: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests`, `uv run bandit -c pyproject.toml -r src`, `uv run pip-audit`, `uv run pytest`, `pre-commit run --all-files` (gitleaks), and `make verify-image` with Docker running; fix every finding
 - [ ] T057 Walk through `specs/003-api-chat-endpoint/quickstart.md` sections 0–5 locally and record the observed results for the PR description
-- [ ] T058 Open the pull request from `003-api-chat-endpoint` to `main` with a security-review section that states which constitution principles (I–VII) are affected and how, lists the three deviations from plan.md "Complexity Tracking", and links contracts/deployment-handoff.md
+- [X] T058 Open the pull request from `003-api-chat-endpoint` to `main` with a security-review section that states which constitution principles (I–VII) are affected and how, lists the three deviations from plan.md "Complexity Tracking", and links contracts/deployment-handoff.md
 - [ ] T059 After merge (CI publishes `sha-<commit>`): hand off to the deploy repo per `specs/003-api-chat-endpoint/contracts/deployment-handoff.md` — add `LLM_MODEL` to the agent Deployment, pin the new image with `scripts/set-image.sh --name entrepataseturnos/agent`, optionally pin the error shape in `validate.sh` (their T021) — then run `./scripts/validate.sh --live --overlay production --scope agent` and quickstart §6 (all gate checks pass, no tokens in logs)
 
 ---
