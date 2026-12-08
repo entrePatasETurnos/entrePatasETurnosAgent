@@ -21,6 +21,7 @@ from entrepataseturnos_agent.llm.port import (
 )
 from entrepataseturnos_agent.log import get_logger, register_secret
 from entrepataseturnos_agent.web.app import AppDeps, ServingState, create_app
+from entrepataseturnos_agent.web.auth import JwtVerifier
 from entrepataseturnos_agent.web.server import AgentServer, BindError
 
 EXIT_OK = 0
@@ -66,7 +67,8 @@ def run(
             log.warning("provider.verify_skipped", extra=fields)
 
         state = ServingState()
-        app = create_app(AppDeps(state=state))
+        verifier = JwtVerifier(settings.jwt_public_key, settings.auth_jwt_issuer)
+        app = create_app(AppDeps(state=state, verifier=verifier))
 
         def on_started(port: int) -> None:
             log.info("http.listening", extra={"port": port})

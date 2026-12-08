@@ -16,6 +16,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from entrepataseturnos_agent.log import get_logger, new_request_correlation_id
+from entrepataseturnos_agent.web.auth import AuthError, CallerIdentity, JwtVerifier, parse_bearer
 from entrepataseturnos_agent.web.errors import error_response
 
 CHAT_PATH = "/api/chat"
@@ -32,6 +33,7 @@ class ServingState:
 @dataclass
 class AppDeps:
     state: ServingState
+    verifier: JwtVerifier
 
 
 class CorrelationMiddleware:
@@ -65,8 +67,18 @@ def create_app(deps: AppDeps) -> Starlette:
             return JSONResponse({"status": "unavailable"}, status_code=503)
         return JSONResponse({"status": "ok"})
 
+    def authenticate(request: Request) -> CallerIdentity:
+        # Step 1 of contracts/chat-api.md "Processing order": before the body is read.
+        token = parse_bearer(request.headers.getlist("authorization"))
+        return deps.verifier.verify(token)
+
     async def chat(request: Request) -> Response:
         try:
+            try:
+                authenticate(request)
+            except AuthError as exc:
+                log.info("auth.rejected", extra={"reason": exc.reason})
+                return error_response("unauthorized")
             return error_response("unavailable")  # placeholder until the chat flow is wired
         except Exception:
             log.exception("chat.failed", extra={"status": 500, "error_code": "internal"})

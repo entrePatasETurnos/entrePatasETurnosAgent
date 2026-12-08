@@ -14,6 +14,7 @@ import pytest
 
 from entrepataseturnos_agent.log import configure_logging
 from entrepataseturnos_agent.web.app import AppDeps, ServingState, create_app
+from entrepataseturnos_agent.web.auth import JwtVerifier
 
 pytestmark = pytest.mark.anyio
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
@@ -32,8 +33,8 @@ def state() -> ServingState:
 
 
 @pytest.fixture
-def client(state: ServingState) -> httpx.AsyncClient:
-    app = create_app(AppDeps(state=state))
+def client(state: ServingState, verifier: JwtVerifier) -> httpx.AsyncClient:
+    app = create_app(AppDeps(state=state, verifier=verifier))
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://agent")
 
 
