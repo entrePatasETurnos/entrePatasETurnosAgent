@@ -6,10 +6,18 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.17",
+    "anyio>=4.16",
     "httpx2>=2.18",
+    "jsonschema>=4.20",
+    # Official MCP SDK (constitution: MCP client). The packages below it are its own
+    # dependencies, declared because the agent imports them directly (spec 003 research R1/R3).
+    "mcp==2.3.0",
     "openai>=3.65",
     "pydantic>=2.7",
     "pydantic-settings>=2.4",
+    "pyjwt[crypto]>=2.10.1",
+    "starlette>=1.10",
+    "uvicorn>=0.54",
 ]
 
 [project.scripts]
@@ -23,6 +31,7 @@ dev = [
     "pre-commit>=3.8",
     "pytest>=8.3",
     "ruff>=0.6",
+    "types-jsonschema>=4.20",
 ]
 
 [build-system]

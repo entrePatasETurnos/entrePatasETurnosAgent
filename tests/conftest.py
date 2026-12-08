@@ -10,7 +10,29 @@ AGENT_ENV_VARS = (
     "ANTHROPIC_API_KEY",
     "AGENT_VERIFY_CREDENTIALS",
     "LOG_LEVEL",
+    "AGENT_HOST",
+    "AGENT_PORT",
+    "LLM_MODEL",
+    "AUTH_JWT_PUBLIC_KEY_FILE",
+    "AUTH_JWT_ISSUER",
+    "MCP_URL",
+    "MCP_TOKEN_FILE",
+    "AGENT_MAX_MESSAGE_CHARS",
+    "AGENT_MAX_HISTORY_TURNS",
+    "AGENT_MAX_TOOL_CALLS",
+    "AGENT_TOOL_TIMEOUT_SECONDS",
+    "AGENT_TOOL_RESULT_MAX_BYTES",
+    "AGENT_MODEL_TIMEOUT_SECONDS",
+    "AGENT_REQUEST_DEADLINE_SECONDS",
+    "AGENT_MAX_OUTPUT_TOKENS",
+    "AGENT_MAX_CONCURRENT_CHATS",
 )
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    """Async tests run on asyncio, the loop uvicorn uses in production."""
+    return "asyncio"
 
 
 @pytest.fixture(autouse=True)
