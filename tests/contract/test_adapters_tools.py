@@ -24,13 +24,15 @@ from entrepataseturnos_agent.llm.port import (
     ToolSpec,
     Turn,
 )
+from tests.support import sign
 
 from .adapter_harness import MODEL, Recorder, fixture
 
 pytestmark = pytest.mark.anyio
 
 DECOY_KEY = "sk-decoy-contract-0000000000"  # noqa: S105 - decoy test value
-CALLER_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiI0MiJ9.c2lnbmF0dXJl"  # noqa: S105 - decoy
+# A real-looking caller token, signed at test time (no token literal in the repository).
+CALLER_TOKEN = sign(sub="42")
 TOOLS = [
     ToolSpec(
         "stays_free_dates",
