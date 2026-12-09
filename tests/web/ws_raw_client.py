@@ -52,6 +52,7 @@ class RawWs:
         self.pings = 0
         self._pending: list[Any] = []
         self._text: list[str] = []
+        self._closed: Closed | None = None  # raised once the messages before it are read
         headers = [(b"origin", origin.encode())] if origin else []
         request = Request(host="127.0.0.1", target=path, extra_headers=headers)
         self.sock.sendall(self.ws.send(request))
@@ -85,6 +86,8 @@ class RawWs:
             if self._text:
                 event: dict[str, Any] = json.loads(self._text.pop(0))
                 return event
+            if self._closed is not None:
+                raise self._closed
             self.sock.settimeout(max(deadline - time.monotonic(), 0.01))
             for event in self._events():
                 if isinstance(event, TextMessage):
@@ -98,7 +101,9 @@ class RawWs:
                         self.sock.sendall(self.ws.send(event.response()))
                     except Exception:  # noqa: S110 - best effort
                         pass
-                    raise Closed(event.code, event.reason)
+                    # A close can arrive in the same read as the last messages: deliver those first.
+                    self._closed = Closed(event.code, event.reason)
+                    break
                 elif isinstance(event, BytesMessage):
                     raise AssertionError("the agent never sends binary frames")
 
