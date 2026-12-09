@@ -354,7 +354,8 @@ reply completes and the process exits `0`.
 
 Deferred on purpose by the 2026-12-08 clarifications. Each needs its own feature (`/speckit-specify`).
 
-- [ ] **TODO-1 — Streamable replies.** Offer `text/event-stream` to clients that explicitly ask for it (`Accept`),
+- [x] **TODO-1 — Streamable replies.** *Delivered by `specs/004-websocket-chat` (0.4.0) as a WebSocket on
+  `/api/chat` instead of `text/event-stream`; `POST` is unchanged.* Offer `text/event-stream` to clients that explicitly ask for it (`Accept`),
   keeping JSON as the default (FR-013). Must meet the deployment contract for streams: first byte within 30 seconds,
   total at most 120 seconds, errors as in-stream events, unbuffered through ingress-nginx (already configured). Includes
   the event shapes (progress, text delta, done, error), cancellation on client disconnect, and draining streams on

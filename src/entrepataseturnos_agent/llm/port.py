@@ -6,7 +6,7 @@ their adapters. Error messages never contain credential material.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -73,6 +73,16 @@ class ToolRound:
 ExchangeItem = Turn | ToolRound
 
 
+@dataclass(frozen=True)
+class TextDelta:
+    """A piece of the model's text, as it is written (spec 004 research R2)."""
+
+    text: str
+
+
+StreamItem = TextDelta | ModelTurn
+
+
 class ProviderError(Exception):
     def __init__(self, provider: str, message: str) -> None:
         super().__init__(message)
@@ -131,5 +141,21 @@ class LLMProvider(Protocol):
         """One model call.
 
         Raises ProviderAuthError, ProviderUnavailableError or ProviderRequestError.
+        """
+        ...
+
+    def stream(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        *,
+        max_output_tokens: int,
+        timeout: float,
+    ) -> AsyncIterator[StreamItem]:
+        """One streamed model call: ``TextDelta`` items, then exactly one final ``ModelTurn``.
+
+        The final turn carries the whole text, the tool calls, the stop reason and the usage.
+        Retries happen only before the first item. Raises the same errors as ``complete``.
         """
         ...

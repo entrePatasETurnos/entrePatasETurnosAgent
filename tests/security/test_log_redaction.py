@@ -62,3 +62,73 @@ async def test_a_full_chat_logs_nothing_personal(
     assert not re.search(r"(?i)bearer\s+\S", captured)
     assert "31337" not in captured  # the account id appears only as a pseudonym
     assert "service-token" not in captured  # the MCP service token
+
+
+WS_FIELDS = {
+    "ws.opened": {"connection_id"},
+    "ws.refused": {"reason"},
+    "ws.authenticated": {"connection_id", "user"},
+    "ws.auth_rejected": {"connection_id", "reason"},
+    "ws.closed": {"connection_id", "close_code", "reason", "duration_ms", "messages", "user"},
+}
+BASE_FIELDS = {"ts", "level", "event", "correlation_id", "service", "logger", "version"}
+
+
+def test_a_full_websocket_session_logs_nothing_personal(
+    mcp_stub: StubMcp, tmp_path: Path, logs: io.StringIO
+) -> None:
+    """Spec 004 T038 (SC-006, FR-023): auth, refresh, a chat, a stop and a forged refresh."""
+    import json
+
+    from starlette.testclient import TestClient
+
+    from tests.web.ws_support import (
+        auth,
+        collect_reply,
+        connect,
+        expect_close,
+        make_ws_harness,
+        send,
+    )
+
+    mcp_stub.results["stays_free_dates"] = lambda _a: {"free": [TOOL_RESULT]}
+    first, fresh = sign(sub="31337"), sign(sub="31337", exp_in=1800)
+    forged = fresh[:-4] + "AAAA"
+    harness = make_ws_harness(mcp_stub, FakeModel(respond=scripted), tmp_path)
+    with TestClient(harness.app) as client:
+        with connect(client) as ws:
+            auth(ws, first)
+            auth(ws, fresh)
+            send(
+                ws,
+                {
+                    "type": "chat",
+                    "id": "m1",
+                    "message": MESSAGE,
+                    "history": [{"role": "user", "text": HISTORY_TEXT}],
+                },
+            )
+            reply = collect_reply(ws, "m1")
+            send(ws, {"type": "stop", "id": "m1"})
+            send(ws, {"type": "auth", "token": forged})
+            expect_close(ws, 4401)
+        with connect(client) as ws:  # a forged first auth
+            send(ws, {"type": "auth", "token": forged})
+            expect_close(ws, 4401)
+    assert REPLY in "".join(e.get("text", "") for e in reply)
+
+    captured = logs.getvalue()
+    assert "ws.closed" in captured and "chat.completed" in captured
+    for secret in (MESSAGE, HISTORY_TEXT, TOOL_ARGUMENT, TOOL_RESULT, REPLY, first, fresh, forged):
+        assert secret not in captured, secret
+    for token in (first, fresh):
+        for part in token.split("."):
+            assert part not in captured
+    assert "eyJ" not in captured
+    assert "31337" not in captured
+    assert "service-token" not in captured
+    for line in captured.splitlines():
+        record = json.loads(line)
+        allowed = WS_FIELDS.get(record["event"])
+        if allowed is not None:
+            assert set(record) - BASE_FIELDS <= allowed, record

@@ -31,7 +31,7 @@ so no `.env*` file can reach the build. Secrets are passed only at run time.
 | `ANTHROPIC_API_KEY` | when provider is `anthropic` | — | leave empty otherwise |
 | `AGENT_VERIFY_CREDENTIALS` | no | `true` | checks the key at startup (no tokens used) |
 | `LOG_LEVEL` | no | `INFO` | `DEBUG` … `CRITICAL` |
-| `AGENT_PORT` | no | `8000` | port of `POST /api/chat` and `GET /healthz` |
+| `AGENT_PORT` | no | `8000` | port of `/api/chat` (`POST` and WebSocket) and `GET /healthz` |
 | `AGENT_HOST` | no | `0.0.0.0` | bind address |
 | `LLM_MODEL` | **yes** | — | model id for the key; checked at startup (unknown → exit 2) |
 | `AUTH_JWT_PUBLIC_KEY_FILE` | **yes** | — | PEM RSA public key (≥ 2048 bits) that signs the API's access tokens; mount read-only |
@@ -39,6 +39,8 @@ so no `.env*` file can reach the build. Secrets are passed only at run time.
 | `MCP_URL` | **yes** | — | MCP endpoint, e.g. `http://eptu-mcp/mcp` in the cluster |
 | `MCP_TOKEN_FILE` | **yes** | — | the agent's service token for the MCP server, read on every call; mount read-only |
 | `AGENT_MAX_*`, `AGENT_*_SECONDS`, … | no | see contract | per-request limits: message size, history, tool calls, timeouts, concurrency |
+| `AGENT_WS_ALLOWED_ORIGINS` | no | `https://www.entrepataseturnos.com` | browser origins allowed to open the chat WebSocket; for local site development use e.g. `http://localhost:3000` |
+| `AGENT_WS_*` | no | see contract | WebSocket limits: auth window, idle close, ping interval, connections, messages per minute |
 
 The key and token files are **files, not variables**: mount them read-only (`-v …:ro`). The public
 key is not a secret, but it decides who can use the agent; the MCP token is a secret.
@@ -66,6 +68,9 @@ does not need the MCP server to start.
 - `POST /api/chat` needs `Authorization: Bearer <API access token>`; without a valid one it answers
   `401` before reading the body. Request and reply shapes, error codes and limits:
   [chat-api.md](../specs/003-api-chat-endpoint/contracts/chat-api.md).
+- The site's live chat opens a WebSocket on the same `/api/chat`, sends the token in its first frame
+  and receives the answer as it is written. Its `Origin` must be in `AGENT_WS_ALLOWED_ORIGINS`.
+  Protocol: [chat-websocket.md](../specs/004-websocket-chat/contracts/chat-websocket.md).
 - `GET /healthz` returns `200 {"status":"ok"}` while serving and `503` while stopping. It never
   calls the model provider or the MCP server. Point Kubernetes probes at it.
 

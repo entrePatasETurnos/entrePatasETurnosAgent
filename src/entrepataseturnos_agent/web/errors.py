@@ -22,6 +22,8 @@ ErrorCode = Literal[
     "not_acceptable",
     "payload_too_large",
     "busy",
+    "rate_limited",
+    "token_expired",
     "unavailable",
     "timeout",
     "internal",
@@ -47,6 +49,9 @@ ERRORS: dict[ErrorCode, ErrorSpec] = {
     "busy": ErrorSpec(
         503, "Too many conversations right now. Try again shortly.", {"Retry-After": "5"}
     ),
+    # spec 004: sent only as WebSocket error events, never by POST /api/chat.
+    "rate_limited": ErrorSpec(429, "Too many messages. Wait a moment."),
+    "token_expired": ErrorSpec(401, "Your sign-in expired. Refresh it to continue."),
     "unavailable": ErrorSpec(
         503, "The assistant is temporarily unavailable. Try again later.", {"Retry-After": "30"}
     ),
@@ -55,10 +60,12 @@ ERRORS: dict[ErrorCode, ErrorSpec] = {
 }
 
 
+def error_body(code: ErrorCode, message: str | None = None) -> dict[str, str]:
+    """The ``{"code", "message"}`` part, shared by HTTP replies and WebSocket error events."""
+    return {"code": code, "message": message or ERRORS[code].message}
+
+
 def error_response(code: ErrorCode, message: str | None = None) -> JSONResponse:
     spec = ERRORS[code]
-    body = {
-        "error": {"code": code, "message": message or spec.message},
-        "correlation_id": current_correlation_id(),
-    }
+    body = {"error": error_body(code, message), "correlation_id": current_correlation_id()}
     return JSONResponse(body, status_code=spec.status, headers=dict(spec.headers))

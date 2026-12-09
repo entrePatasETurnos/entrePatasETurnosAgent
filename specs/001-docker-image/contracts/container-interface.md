@@ -1,8 +1,9 @@
 # Contract: Container Interface
 
-The public interface of `entrepataseturnos/entrepataseturnos-agent`, version **0.3.0**. Changes to
+The public interface of `entrepataseturnos/entrepataseturnos-agent`, version **0.4.0**. Changes to
 this contract require a version bump of the image (MAJOR for removals or behaviour changes).
 What changed from 0.2.0 and why: `specs/003-api-chat-endpoint/contracts/container-interface-changes.md`.
+What 0.4.0 adds (the chat WebSocket): `specs/004-websocket-chat/` (data-model.md §6–7, contracts/).
 
 ## Invocation
 
@@ -44,7 +45,13 @@ docker run [--env-file .env] [-e VAR=value ...] \
 | `AGENT_MODEL_TIMEOUT_SECONDS` | no | `5`–`110` | `60` |
 | `AGENT_REQUEST_DEADLINE_SECONDS` | no | `10`–`115` | `110` |
 | `AGENT_MAX_OUTPUT_TOKENS` | no | `64`–`8192` | `1024` |
-| `AGENT_MAX_CONCURRENT_CHATS` | no | `1`–`256` | `16` |
+| `AGENT_MAX_CONCURRENT_CHATS` | no | `1`–`256` (shared by `POST` and WebSocket replies) | `16` |
+| `AGENT_WS_ALLOWED_ORIGINS` | no (0.4.0) | comma-separated `https://host[:port]` (`http://` only for `localhost`/`127.0.0.1`); empty refuses every browser | `https://www.entrepataseturnos.com` |
+| `AGENT_WS_AUTH_TIMEOUT_SECONDS` | no (0.4.0) | `1`–`60` | `10` |
+| `AGENT_WS_IDLE_TIMEOUT_SECONDS` | no (0.4.0) | `60`–`3600` | `900` |
+| `AGENT_WS_PING_INTERVAL_SECONDS` | no (0.4.0) | `5`–`60` (also the pong timeout; keep below the ingress read timeout) | `30` |
+| `AGENT_WS_MAX_CONNECTIONS` | no (0.4.0) | `1`–`1024` | `64` |
+| `AGENT_WS_MESSAGES_PER_MINUTE` | no (0.4.0) | `1`–`120` | `30` |
 
 No variable is ever echoed by value in output.
 
@@ -55,6 +62,9 @@ credentials verified (since 0.3.0; it opened before verification in 0.2.0). TLS,
 edge timeouts belong to the ingress in front of the agent.
 
 - `POST /api/chat`: see `specs/003-api-chat-endpoint/contracts/chat-api.md`.
+- WebSocket `/api/chat` (since 0.4.0): see `specs/004-websocket-chat/contracts/chat-websocket.md`. The
+  handshake's `Origin` must be in `AGENT_WS_ALLOWED_ORIGINS` (else HTTP `403`); frames ≤ 64 KiB, no
+  compression, server pings every `AGENT_WS_PING_INTERVAL_SECONDS`.
 - `GET /healthz` (also `HEAD`): never contacts the model provider or the MCP server; not logged.
 
 | State | `/healthz` |
@@ -63,7 +73,8 @@ edge timeouts belong to the ingress in front of the agent.
 | SERVING | `200 {"status":"ok"}` |
 | DRAINING (after SIGTERM/SIGINT) | `503 {"status":"unavailable"}` |
 
-Any other path returns the agent's JSON `404`; other methods on `/api/chat` return `405` with `Allow: POST`.
+Any other path returns the agent's JSON `404`; other methods on `/api/chat` return `405` with `Allow: POST`
+(a `GET` is accepted only as a WebSocket handshake).
 The agent starts and stays ready while the MCP server is unreachable.
 
 ## Exit codes
@@ -80,6 +91,9 @@ The agent starts and stays ready while the MCP server is unreachable.
 
 - `SIGTERM` (the `STOPSIGNAL`) and `SIGINT`: stop accepting connections, `/healthz` → `503`, let chats in
   flight finish for up to **125 s**, then exit 0. When idle the process exits within 10 s.
+- WebSockets drain first (since 0.4.0), inside the same 125 s: idle sockets are closed at once with `1012`
+  ("restarting, reconnect"); a socket with a reply running gets the rest of that reply, then `1012`; replies
+  still running when the budget is spent end with an `error` `timeout` event and `1012`.
 
 ## Output (stdout, JSON Lines)
 
@@ -87,7 +101,7 @@ Every line is one JSON object with at least:
 
 ```json
 {"ts": "2026-12-07T12:00:00.000Z", "level": "INFO", "event": "agent.ready",
- "correlation_id": "…", "version": "0.3.0"}
+ "correlation_id": "…", "version": "0.4.0"}
 ```
 
 Lifecycle events, in order:
@@ -117,8 +131,22 @@ Chat events (since 0.3.0), each with that chat's own `correlation_id` (also retu
 | `chat.completed` | INFO | `status`, `finish`, `latency_ms`, `model_calls`, `tool_calls`, `user` (pseudonym) |
 | `chat.failed` | INFO | `status`, `error_code`, `latency_ms`, `model_calls`, `tool_calls`, `user` |
 | `chat.abandoned` | INFO | as `chat.failed`, when the client went away |
+| `chat.cancelled` | INFO | WebSocket only (0.4.0): `reason` (`stop`, `disconnect`), counters, `user` |
 | `tools.catalog_drift` | WARNING | tool names only: `not_listed`, `not_read_only`, `bad_schema` |
 | `tools.catalog_refresh_failed` | WARNING | `error_type` |
+
+WebSocket replies (since 0.4.0) log the same `audit.*` events and `chat.completed` / `chat.failed` with
+`transport: "ws"` and `connection_id` instead of `status`; each message has its own `correlation_id`
+(also sent in its `ack` and final event). Connection events carry no `correlation_id` of their own:
+
+| Event | Level | Extra fields |
+|-------|-------|--------------|
+| `ws.refused` | INFO | `reason` (`origin`, `busy`, `draining`) |
+| `ws.opened` | INFO | `connection_id` |
+| `ws.authenticated` | INFO | `connection_id`, `user` (pseudonym); again on each token refresh |
+| `ws.auth_rejected` | INFO | `connection_id`, `reason` |
+| `ws.closed` | INFO | `connection_id`, `close_code`, `reason`, `duration_ms`, `messages`, `user` |
+| `chat.dependency_failed` | WARNING | `error_type` |
 
 Guarantees: no secret values, no stack traces, and no environment dumps in output. Never logged: message
 text, history, tool arguments or results, any token or key; people appear only as a per-process pseudonym.

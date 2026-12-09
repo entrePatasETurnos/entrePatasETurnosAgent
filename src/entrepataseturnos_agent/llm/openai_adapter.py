@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 import anyio
@@ -15,12 +15,19 @@ import httpx2 as httpx
 import openai
 from pydantic import SecretStr
 
-from entrepataseturnos_agent.llm._retry import Outcome, call_with_retries, verify_with_retries
+from entrepataseturnos_agent.llm._retry import (
+    Outcome,
+    call_with_retries,
+    stream_with_retries,
+    verify_with_retries,
+)
 from entrepataseturnos_agent.llm.port import (
     ExchangeItem,
     ModelTurn,
     ProviderModelError,
     StopReason,
+    StreamItem,
+    TextDelta,
     ToolCall,
     ToolSpec,
     Turn,
@@ -199,4 +206,83 @@ class OpenAIProvider:
                 input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
                 output_tokens=getattr(usage, "completion_tokens", 0) or 0,
             ),
+        )
+
+    def stream(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        *,
+        max_output_tokens: int,
+        timeout: float,
+    ) -> AsyncIterator[StreamItem]:
+        """Chat Completions with ``stream=True`` (spec 004 research R2)."""
+        deadline = time.monotonic() + timeout
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": to_messages(system, exchange),
+            "max_completion_tokens": max_output_tokens,
+            "store": False,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if tools:
+            kwargs["tools"] = to_tools(tools)
+
+        async def items() -> AsyncIterator[StreamItem]:
+            left = max(deadline - time.monotonic(), 0.001)
+            chunks = await self._aclient.chat.completions.create(**kwargs, timeout=left)
+            texts: list[str] = []
+            calls: dict[int, dict[str, Any]] = {}
+            finish: str | None = None
+            usage: Any = None
+            try:
+                async for chunk in chunks:
+                    if getattr(chunk, "usage", None) is not None:
+                        usage = chunk.usage
+                    for choice in chunk.choices:
+                        delta = choice.delta
+                        if delta.content:
+                            texts.append(delta.content)
+                            yield TextDelta(delta.content)
+                        for part in delta.tool_calls or []:
+                            slot = calls.setdefault(part.index, {"id": "", "name": "", "args": []})
+                            if part.id:
+                                slot["id"] = part.id
+                            function = part.function
+                            if function is not None:
+                                if function.name:
+                                    slot["name"] = function.name
+                                if function.arguments:
+                                    slot["args"].append(function.arguments)
+                        if choice.finish_reason:
+                            finish = choice.finish_reason
+            finally:
+                await chunks.close()
+            yield ModelTurn(
+                text="".join(texts) or None,
+                tool_calls=tuple(
+                    ToolCall(
+                        id=slot["id"],
+                        name=slot["name"],
+                        arguments=_parse_arguments("".join(slot["args"])),
+                    )
+                    for _, slot in sorted(calls.items())
+                ),
+                stop=_STOP.get(finish or "", "other"),
+                usage=Usage(
+                    input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+                    output_tokens=getattr(usage, "completion_tokens", 0) or 0,
+                ),
+            )
+
+        return stream_with_retries(
+            self.name,
+            items,
+            _classify,
+            max_retries=self._max_retries,
+            backoff_base=self._backoff_base,
+            deadline=deadline,
+            sleep=self._async_sleep,
         )

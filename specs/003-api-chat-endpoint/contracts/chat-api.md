@@ -95,6 +95,10 @@ Messages are generic; they never contain stack traces, paths, tokens, model outp
 
 ### Reserved: streaming (Follow-up TODO-1, not in this version)
 
+> **Delivered in 0.4.0 over a WebSocket on the same path**: see
+> [specs/004-websocket-chat/contracts/chat-websocket.md](../../004-websocket-chat/contracts/chat-websocket.md).
+> `text/event-stream` is still not offered: a `POST` that accepts only it keeps getting `406`.
+
 A future version will answer with `text/event-stream` **only** when the request's `Accept` prefers it. Events will
 reuse these payloads: `delta` `{"text": "…"}`, `done` `{"finish": "…", "correlation_id": "…"}`, `error`
 `{"error": {...}, "correlation_id": "…"}`. Clients that accept JSON will keep receiving the JSON reply above.

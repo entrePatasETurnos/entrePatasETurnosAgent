@@ -1,6 +1,6 @@
 """Contract for the LLMProvider port (data-model.md)."""
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 
 import pytest
 
@@ -13,6 +13,8 @@ from entrepataseturnos_agent.llm.port import (
     ProviderModelError,
     ProviderRequestError,
     ProviderUnavailableError,
+    StreamItem,
+    TextDelta,
     ToolSpec,
 )
 
@@ -37,6 +39,18 @@ class FakeProvider:
         timeout: float,
     ) -> ModelTurn:
         return ModelTurn(text="ok")
+
+    async def stream(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        *,
+        max_output_tokens: int,
+        timeout: float,
+    ) -> AsyncIterator[StreamItem]:
+        yield TextDelta("ok")
+        yield ModelTurn(text="ok")
 
 
 def test_fake_satisfies_protocol() -> None:
