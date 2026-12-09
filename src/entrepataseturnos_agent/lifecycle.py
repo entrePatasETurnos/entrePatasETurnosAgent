@@ -29,6 +29,7 @@ from entrepataseturnos_agent.web.app import AppDeps, ServingState, create_app
 from entrepataseturnos_agent.web.auth import JwtVerifier
 from entrepataseturnos_agent.web.schemas import ChatLimits
 from entrepataseturnos_agent.web.server import GRACEFUL_SHUTDOWN_SECONDS, AgentServer, BindError
+from entrepataseturnos_agent.web.ws import ConnectionHub, WsSettings
 
 EXIT_OK = 0
 EXIT_CRASH = 1
@@ -97,6 +98,15 @@ def run(
                 max_output_tokens=settings.max_output_tokens,
             ),
         )
+        # spec 004: the chat WebSocket; the hub is shared with the server for the drain.
+        hub = ConnectionHub(settings.ws_max_connections)
+        ws = WsSettings(
+            allowed_origins=settings.ws_origins,
+            auth_timeout_seconds=settings.ws_auth_timeout_seconds,
+            idle_timeout_seconds=settings.ws_idle_timeout_seconds,
+            max_connections=settings.ws_max_connections,
+            messages_per_minute=settings.ws_messages_per_minute,
+        )
         app = create_app(
             AppDeps(
                 state=state,
@@ -104,6 +114,8 @@ def run(
                 chat=chat,
                 limits=ChatLimits(settings.max_message_chars, settings.max_history_turns),
                 max_concurrent_chats=settings.max_concurrent_chats,
+                ws=ws,
+                hub=hub,
             )
         )
 
@@ -123,6 +135,8 @@ def run(
             graceful_shutdown_seconds=graceful_shutdown_seconds,
             on_started=on_started,
             on_stopping=on_stopping,
+            hub=hub,
+            ws_ping_interval=settings.ws_ping_interval_seconds,
         )
         try:
             asyncio.run(_serve(server, stop_event, closers=[mcp.aclose, _closer(provider)]))

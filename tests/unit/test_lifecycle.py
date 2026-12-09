@@ -14,7 +14,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 
 import anyio
@@ -29,6 +29,7 @@ from entrepataseturnos_agent.llm.port import (
     ProviderAuthError,
     ProviderModelError,
     ProviderUnavailableError,
+    StreamItem,
     ToolSpec,
 )
 from entrepataseturnos_agent.log import configure_logging
@@ -59,6 +60,17 @@ class FakeProvider:
         max_output_tokens: int,
         timeout: float,
     ) -> ModelTurn:  # pragma: no cover
+        raise AssertionError("not used by lifecycle tests")
+
+    def stream(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        *,
+        max_output_tokens: int,
+        timeout: float,
+    ) -> AsyncIterator[StreamItem]:  # pragma: no cover
         raise AssertionError("not used by lifecycle tests")
 
 
@@ -349,3 +361,29 @@ def test_drain_timeout_cuts_a_long_chat_and_still_exits_zero(
     assert time.monotonic() - started < 5
     assert not (isinstance(outcome[0], httpx.Response) and outcome[0].status_code == 200)
     assert names(out)[-1] == "agent.stopped"
+
+
+def test_websocket_handshake_and_frame_limit_on_the_real_server(
+    out: io.StringIO, tmp_path: Path
+) -> None:
+    """Spec 004 T021: uvicorn serves the chat WebSocket (wsproto) and caps frames at 64 KiB."""
+    from tests.web.ws_raw_client import RawWs, Rejected
+
+    t, stop, result = run_in_thread(FakeProvider(), settings(tmp_path))
+    port = int(str(wait_for_event(out, "http.listening")["port"]))
+    try:
+        with pytest.raises(Rejected) as refused:
+            RawWs(port, origin="https://evil.example")
+        assert refused.value.status == 403
+
+        ws = RawWs(port)
+        ws.send_json({"type": "auth", "token": sign()})
+        assert ws.recv()["type"] == "ready"
+        ws.send_text("x" * (70 * 1024))
+        code, _ = ws.expect_close()
+        assert code == 1009
+        ws.close()
+    finally:
+        stop.set()
+        t.join(timeout=10)
+    assert result == [0]

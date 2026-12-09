@@ -1,6 +1,9 @@
 """One chat request: model ⇄ read-only tool rounds under a budget and a deadline (research R10).
 
-The service never sees the HTTP layer. It raises provider errors, ``McpUnavailable`` (and
+The service never sees the HTTP layer. With a ``ReplySink`` (the WebSocket, spec 004 research R3)
+model calls are streamed: every piece of text goes to ``sink.delta`` as it is written, and
+``sink.activity`` announces each tool call that is about to run. Without a sink (``POST``) the
+behaviour is exactly 0.3.0's. It raises provider errors, ``McpUnavailable`` (and
 subclasses) or ``TimeoutError`` (request deadline); the web layer turns them into ``503``.
 Audit records carry names, outcomes, sizes and timings only — never text, arguments or tokens.
 """
@@ -12,7 +15,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 import anyio
 from mcp.shared.exceptions import MCPError
@@ -26,6 +29,7 @@ from entrepataseturnos_agent.llm.port import (
     ProviderError,
     ProviderRequestError,
     ProviderUnavailableError,
+    TextDelta,
     ToolCall,
     ToolResult,
     ToolRound,
@@ -46,6 +50,7 @@ from entrepataseturnos_agent.tools.client import (
     McpUnauthorized,
     McpUnavailable,
 )
+from entrepataseturnos_agent.tools.registry import activity_for
 from entrepataseturnos_agent.web.auth import CallerIdentity
 from entrepataseturnos_agent.web.schemas import ChatRequest
 
@@ -64,6 +69,43 @@ LIMIT_NOTE = (
     "You have used all the tool calls allowed for this message. "
     "Answer now with what you already know, and say briefly what you could not check."
 )
+
+
+TURN_SEPARATOR = "\n\n"  # between the texts of two model turns in a streamed answer
+
+
+class ReplySink(Protocol):
+    """Receives a reply as it is produced (spec 004). Must not raise for ordinary input."""
+
+    async def delta(self, text: str) -> None: ...
+
+    async def activity(self, kind: str, label: str) -> None: ...
+
+
+class _Stream:
+    """The streamed answer so far: every delta sent, with separators between model turns."""
+
+    def __init__(self, sink: ReplySink) -> None:
+        self.sink = sink
+        self.parts: list[str] = []
+        self._new_turn = False
+
+    def next_turn(self) -> None:
+        self._new_turn = bool(self.parts)
+
+    async def send(self, text: str) -> None:
+        if not text:
+            return
+        if self._new_turn:
+            self._new_turn = False
+            self.parts.append(TURN_SEPARATOR)
+            await self.sink.delta(TURN_SEPARATOR)
+        self.parts.append(text)
+        await self.sink.delta(text)
+
+    @property
+    def text(self) -> str:
+        return "".join(self.parts)
 
 
 @dataclass(frozen=True)
@@ -94,9 +136,16 @@ class ChatStats:
 
 
 class _Budget:
-    def __init__(self, cfg: ChatLimitsConfig, clock: Callable[[], float], stats: ChatStats) -> None:
+    def __init__(
+        self,
+        cfg: ChatLimitsConfig,
+        clock: Callable[[], float],
+        stats: ChatStats,
+        stream: _Stream | None = None,
+    ) -> None:
         self._clock = clock
         self.stats = stats
+        self.stream = stream
         self.deadline = clock() + cfg.request_deadline_seconds
         self.tool_calls_left = cfg.max_tool_calls
         self.model_calls_left = cfg.max_tool_calls + 1
@@ -147,9 +196,19 @@ class ChatService:
         self._clock = clock
 
     async def answer(
-        self, request: ChatRequest, identity: CallerIdentity, stats: ChatStats | None = None
+        self,
+        request: ChatRequest,
+        identity: CallerIdentity,
+        stats: ChatStats | None = None,
+        *,
+        sink: ReplySink | None = None,
     ) -> ChatOutcome:
-        budget = _Budget(self._cfg, self._clock, stats if stats is not None else ChatStats())
+        budget = _Budget(
+            self._cfg,
+            self._clock,
+            stats if stats is not None else ChatStats(),
+            _Stream(sink) if sink is not None else None,
+        )
         with anyio.fail_after(self._cfg.request_deadline_seconds):
             async with AsyncExitStack() as stack:
                 return await self._run(request, identity, budget, stack)
@@ -183,8 +242,10 @@ class ChatService:
                 return await self._last_answer(system, exchange, budget)
             turn = await self._model_call(system, exchange, offered, budget)
             if not turn.tool_calls or not offered:
+                if not turn.text and budget.stream is not None:
+                    await budget.stream.send(APOLOGY)
                 return ChatOutcome(
-                    text=turn.text or APOLOGY,
+                    text=self._answer_text(turn.text or APOLOGY, budget),
                     finish="complete" if turn.text else "limit",
                     model_calls=budget.model_calls,
                     tool_calls=budget.tool_calls,
@@ -207,11 +268,24 @@ class ChatService:
         try:
             turn = await self._model_call(system, exchange, (), budget)
             text = turn.text or APOLOGY
+            failed = not turn.text
         except ProviderError:
             text = APOLOGY
+            failed = True
+        if failed and budget.stream is not None:
+            budget.stream.next_turn()
+            await budget.stream.send(APOLOGY)
         return ChatOutcome(
-            text=text, finish="limit", model_calls=budget.model_calls, tool_calls=budget.tool_calls
+            text=self._answer_text(text, budget),
+            finish="limit",
+            model_calls=budget.model_calls,
+            tool_calls=budget.tool_calls,
         )
+
+    @staticmethod
+    def _answer_text(last_turn_text: str, budget: _Budget) -> str:
+        """POST: the last turn's text. Streamed: everything the person was sent (research R3)."""
+        return budget.stream.text if budget.stream is not None else last_turn_text
 
     async def _model_call(
         self,
@@ -228,13 +302,18 @@ class ChatService:
         turn: ModelTurn | None = None
         try:
             with anyio.fail_after(timeout):
-                turn = await self._provider.complete(
-                    system,
-                    exchange,
-                    tools,
-                    max_output_tokens=self._cfg.max_output_tokens,
-                    timeout=timeout,
-                )
+                if budget.stream is None:
+                    turn = await self._provider.complete(
+                        system,
+                        exchange,
+                        tools,
+                        max_output_tokens=self._cfg.max_output_tokens,
+                        timeout=timeout,
+                    )
+                else:
+                    turn = await self._streamed_call(
+                        system, exchange, tools, timeout, budget.stream
+                    )
             return turn
         except TimeoutError:
             outcome = "timeout"
@@ -260,6 +339,28 @@ class ChatService:
                     "output_tokens": turn.usage.output_tokens if turn else 0,
                 },
             )
+
+    async def _streamed_call(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        timeout: float,
+        stream: _Stream,
+    ) -> ModelTurn:
+        stream.next_turn()
+        final: ModelTurn | None = None
+        items = self._provider.stream(
+            system, exchange, tools, max_output_tokens=self._cfg.max_output_tokens, timeout=timeout
+        )
+        async for item in items:
+            if isinstance(item, TextDelta):
+                await stream.send(item.text)
+            else:
+                final = item
+        if final is None:  # a provider stream must end with its final turn
+            raise ProviderUnavailableError(self._provider.name, 1)
+        return final
 
     @staticmethod
     def _error_result(call: ToolCall, message: str) -> ToolResult:
@@ -299,6 +400,8 @@ class ChatService:
             if problem is not None or call.arguments is None:
                 outcome = "invalid_arguments"
                 return self._error_result(call, BAD_ARGUMENTS + (problem or "invalid"))
+            if budget.stream is not None:
+                await budget.stream.sink.activity(*activity_for(call.name))
             try:
                 session = await open_session()
                 timeout = budget.time_left(self._cfg.tool_timeout_seconds)
@@ -317,6 +420,9 @@ class ChatService:
             except MCPError as exc:
                 outcome = "tool_error"
                 return self._error_result(call, f"The tool failed: {exc.message}"[:300])
+            except anyio.get_cancelled_exc_class():
+                outcome = "cancelled"
+                raise
             rendered = render_result(result, self._cfg.tool_result_max_bytes)
             fields["result_bytes"] = rendered.result_bytes
             fields["truncated"] = rendered.truncated

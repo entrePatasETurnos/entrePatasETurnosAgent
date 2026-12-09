@@ -50,7 +50,16 @@ ENV_NAMES: dict[str, str] = {
     "request_deadline_seconds": "AGENT_REQUEST_DEADLINE_SECONDS",
     "max_output_tokens": "AGENT_MAX_OUTPUT_TOKENS",
     "max_concurrent_chats": "AGENT_MAX_CONCURRENT_CHATS",
+    # spec 004
+    "ws_allowed_origins": "AGENT_WS_ALLOWED_ORIGINS",
+    "ws_auth_timeout_seconds": "AGENT_WS_AUTH_TIMEOUT_SECONDS",
+    "ws_idle_timeout_seconds": "AGENT_WS_IDLE_TIMEOUT_SECONDS",
+    "ws_ping_interval_seconds": "AGENT_WS_PING_INTERVAL_SECONDS",
+    "ws_max_connections": "AGENT_WS_MAX_CONNECTIONS",
+    "ws_messages_per_minute": "AGENT_WS_MESSAGES_PER_MINUTE",
 }
+DEFAULT_WS_ORIGIN = "https://www.entrepataseturnos.com"
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
 MIN_RSA_BITS = 2048
 PROVIDER_KEY_FIELD: dict[str, str] = {
     "openai": "openai_api_key",
@@ -67,6 +76,39 @@ class ConfigError(Exception):
 
 def _env(field: str) -> AliasChoices:
     return AliasChoices(ENV_NAMES[field], field)
+
+
+def parse_origins(value: str) -> frozenset[str]:
+    """Comma-separated web origins: ``https://host[:port]``, or ``http://`` for local hosts only.
+
+    Returned normalized (lower-case scheme and host) so they compare equal to a browser's
+    ``Origin`` header. Errors never echo the value.
+    """
+    origins: set[str] = set()
+    for raw in value.split(","):
+        item = raw.strip()
+        if not item:
+            continue
+        parts = urlsplit(item)
+        try:
+            port = parts.port
+        except ValueError:
+            raise ValueError("must be a list of web origins") from None
+        host = parts.hostname
+        ok = (
+            host is not None
+            and parts.scheme.lower() in ("http", "https")
+            and (parts.scheme.lower() == "https" or host in _LOCAL_HOSTS)
+            and parts.username is None
+            and parts.path == ""
+            and not parts.query
+            and not parts.fragment
+            and not item.endswith(("?", "#"))
+        )
+        if not ok:
+            raise ValueError("must be a list of web origins")
+        origins.add(f"{parts.scheme.lower()}://{host}" + (f":{port}" if port else ""))
+    return frozenset(origins)
 
 
 def read_rsa_public_key(path: Path) -> RSAPublicKey:
@@ -134,6 +176,22 @@ class Settings(BaseSettings):
         16, ge=1, le=256, validation_alias=_env("max_concurrent_chats")
     )
 
+    # spec 004: the WebSocket on /api/chat (data-model.md §6)
+    ws_allowed_origins: str = Field(DEFAULT_WS_ORIGIN, validation_alias=_env("ws_allowed_origins"))
+    ws_auth_timeout_seconds: float = Field(
+        10, ge=1, le=60, validation_alias=_env("ws_auth_timeout_seconds")
+    )
+    ws_idle_timeout_seconds: float = Field(
+        900, ge=60, le=3600, validation_alias=_env("ws_idle_timeout_seconds")
+    )
+    ws_ping_interval_seconds: float = Field(
+        30, ge=5, le=60, validation_alias=_env("ws_ping_interval_seconds")
+    )
+    ws_max_connections: int = Field(64, ge=1, le=1024, validation_alias=_env("ws_max_connections"))
+    ws_messages_per_minute: int = Field(
+        30, ge=1, le=120, validation_alias=_env("ws_messages_per_minute")
+    )
+
     _jwt_public_key: RSAPublicKey | None = PrivateAttr(default=None)
 
     @field_validator("llm_provider", mode="before")
@@ -165,6 +223,16 @@ class Settings(BaseSettings):
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError("must be an http(s) URL with a host")
         return value
+
+    @field_validator("ws_allowed_origins")
+    @classmethod
+    def _ws_allowed_origins(cls, value: str) -> str:
+        return ",".join(sorted(parse_origins(value)))
+
+    @property
+    def ws_origins(self) -> frozenset[str]:
+        """Browser origins allowed to open the chat WebSocket (empty: none)."""
+        return frozenset(o for o in self.ws_allowed_origins.split(",") if o)
 
     @field_validator("auth_jwt_public_key_file")
     @classmethod

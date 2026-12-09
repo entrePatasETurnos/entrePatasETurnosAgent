@@ -5,8 +5,9 @@ Messages API with ``tools`` / ``tool_use`` / ``tool_result`` blocks (research R5
 
 from __future__ import annotations
 
+import json
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 import anthropic
@@ -14,12 +15,19 @@ import anyio
 import httpx2 as httpx
 from pydantic import SecretStr
 
-from entrepataseturnos_agent.llm._retry import Outcome, call_with_retries, verify_with_retries
+from entrepataseturnos_agent.llm._retry import (
+    Outcome,
+    call_with_retries,
+    stream_with_retries,
+    verify_with_retries,
+)
 from entrepataseturnos_agent.llm.port import (
     ExchangeItem,
     ModelTurn,
     ProviderModelError,
     StopReason,
+    StreamItem,
+    TextDelta,
     ToolCall,
     ToolSpec,
     Turn,
@@ -196,3 +204,83 @@ class AnthropicProvider:
                 output_tokens=getattr(usage, "output_tokens", 0) or 0,
             ),
         )
+
+    def stream(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        *,
+        max_output_tokens: int,
+        timeout: float,
+    ) -> AsyncIterator[StreamItem]:
+        """Messages API with ``stream=True`` (spec 004 research R2)."""
+        deadline = time.monotonic() + timeout
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "system": system,
+            "messages": to_messages(exchange),
+            "max_tokens": max_output_tokens,
+            "stream": True,
+        }
+        if tools:
+            kwargs["tools"] = to_tools(tools)
+
+        async def items() -> AsyncIterator[StreamItem]:
+            left = max(deadline - time.monotonic(), 0.001)
+            events = await self._aclient.messages.create(**kwargs, timeout=left)
+            texts: list[str] = []
+            blocks: dict[int, dict[str, Any]] = {}
+            stop: str | None = None
+            input_tokens = output_tokens = 0
+            try:
+                async for event in events:
+                    kind = event.type
+                    if kind == "message_start":
+                        usage = event.message.usage
+                        input_tokens = getattr(usage, "input_tokens", 0) or 0
+                        output_tokens = getattr(usage, "output_tokens", 0) or 0
+                    elif kind == "content_block_start":
+                        block = event.content_block
+                        if block.type == "tool_use":
+                            blocks[event.index] = {"id": block.id, "name": block.name, "json": []}
+                    elif kind == "content_block_delta":
+                        delta = event.delta
+                        if delta.type == "text_delta" and delta.text:
+                            texts.append(delta.text)
+                            yield TextDelta(delta.text)
+                        elif delta.type == "input_json_delta" and event.index in blocks:
+                            blocks[event.index]["json"].append(delta.partial_json)
+                    elif kind == "message_delta":
+                        stop = event.delta.stop_reason or stop
+                        output_tokens = getattr(event.usage, "output_tokens", 0) or output_tokens
+            finally:
+                await events.close()
+            yield ModelTurn(
+                text="".join(texts) or None,
+                tool_calls=tuple(
+                    ToolCall(id=b["id"], name=b["name"], arguments=_parse_input("".join(b["json"])))
+                    for _, b in sorted(blocks.items())
+                ),
+                stop=_STOP.get(stop or "", "other"),
+                usage=Usage(input_tokens=input_tokens, output_tokens=output_tokens),
+            )
+
+        return stream_with_retries(
+            self.name,
+            items,
+            _classify,
+            max_retries=self._max_retries,
+            backoff_base=self._backoff_base,
+            deadline=deadline,
+            sleep=self._async_sleep,
+        )
+
+
+def _parse_input(raw: str) -> dict[str, Any] | None:
+    """Streamed tool input arrives as JSON text; an empty input is ``{}``."""
+    try:
+        value = json.loads(raw or "{}")
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None

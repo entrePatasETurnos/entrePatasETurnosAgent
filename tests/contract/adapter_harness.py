@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,31 @@ def fixture(name: str) -> dict[str, Any]:
     return data
 
 
+def sse(name: str) -> str:
+    return (FIXTURES / name).read_text()
+
+
+@dataclass
+class Stream:
+    """A 200 ``text/event-stream`` reply. With ``fail_after``, the connection breaks after that
+    many SSE events have been sent (a network error in the middle of a reply)."""
+
+    body: str
+    fail_after: int | None = None
+
+
+class _Body(httpx.AsyncByteStream):
+    def __init__(self, stream: Stream) -> None:
+        self._stream = stream
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        events = [e + "\n\n" for e in self._stream.body.split("\n\n") if e.strip()]
+        for sent, event in enumerate(events):
+            if self._stream.fail_after is not None and sent >= self._stream.fail_after:
+                raise httpx.ReadError("connection reset")
+            yield event.encode()
+
+
 class Recorder:
     """Replays a scripted sequence of responses/exceptions and records each request.
 
@@ -37,7 +63,7 @@ class Recorder:
     a ``dict`` (a 200 with that JSON body) or an exception raised by the transport.
     """
 
-    def __init__(self, *outcomes: int | dict[str, Any] | Exception) -> None:
+    def __init__(self, *outcomes: int | dict[str, Any] | Stream | Exception) -> None:
         self.outcomes = list(outcomes)
         self.requests: list[httpx.Request] = []
 
@@ -46,6 +72,13 @@ class Recorder:
         outcome = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
         if isinstance(outcome, Exception):
             raise outcome
+        if isinstance(outcome, Stream):
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=_Body(outcome),
+                request=request,
+            )
         if isinstance(outcome, dict):
             return httpx.Response(200, json=outcome, request=request)
         body: dict[str, Any] = MODEL_BODY

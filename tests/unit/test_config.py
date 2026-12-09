@@ -228,6 +228,12 @@ LIMITS = {
     "AGENT_REQUEST_DEADLINE_SECONDS": ("request_deadline_seconds", 110, "10", "115", "9", "116"),
     "AGENT_MAX_OUTPUT_TOKENS": ("max_output_tokens", 1024, "64", "8192", "63", "8193"),
     "AGENT_MAX_CONCURRENT_CHATS": ("max_concurrent_chats", 16, "1", "256", "0", "257"),
+    # spec 004 (data-model.md §6)
+    "AGENT_WS_AUTH_TIMEOUT_SECONDS": ("ws_auth_timeout_seconds", 10, "1", "60", "0", "61"),
+    "AGENT_WS_IDLE_TIMEOUT_SECONDS": ("ws_idle_timeout_seconds", 900, "60", "3600", "59", "3601"),
+    "AGENT_WS_PING_INTERVAL_SECONDS": ("ws_ping_interval_seconds", 30, "5", "60", "4", "61"),
+    "AGENT_WS_MAX_CONNECTIONS": ("ws_max_connections", 64, "1", "1024", "0", "1025"),
+    "AGENT_WS_MESSAGES_PER_MINUTE": ("ws_messages_per_minute", 30, "1", "120", "0", "121"),
 }
 
 
@@ -266,3 +272,51 @@ def test_all_missing_variables_are_reported_together(monkeypatch: pytest.MonkeyP
     with pytest.raises(ConfigError) as exc:
         load_settings()
     assert "ANTHROPIC_API_KEY" in exc.value.missing and "OPENAI_API_KEY" not in exc.value.missing
+
+
+def test_ws_allowed_origins_default(env: dict[str, str]) -> None:
+    assert load_settings().ws_origins == frozenset({"https://www.entrepataseturnos.com"})
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (
+            "https://a.example, https://b.example:8443",
+            {"https://a.example", "https://b.example:8443"},
+        ),
+        ("HTTPS://WWW.Example.COM", {"https://www.example.com"}),
+        ("http://localhost:3000", {"http://localhost:3000"}),
+        ("http://127.0.0.1:5173", {"http://127.0.0.1:5173"}),
+        ("", set()),
+    ],
+)
+def test_ws_allowed_origins_valid(
+    env: dict[str, str], monkeypatch: pytest.MonkeyPatch, value: str, expected: set[str]
+) -> None:
+    monkeypatch.setenv("AGENT_WS_ALLOWED_ORIGINS", value)
+    assert load_settings().ws_origins == frozenset(expected)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://evil.example",
+        "https://a.example/path",
+        "https://a.example/",
+        "https://a.example?x=1",
+        "https://user@a.example",
+        "a.example",
+        "wss://a.example",
+        "https://",
+        "https://a.example:notaport",
+    ],
+)
+def test_ws_allowed_origins_invalid(
+    env: dict[str, str], monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("AGENT_WS_ALLOWED_ORIGINS", value)
+    with pytest.raises(ConfigError) as exc:
+        load_settings()
+    assert exc.value.invalid == ["AGENT_WS_ALLOWED_ORIGINS"]
+    assert value not in str(exc.value)

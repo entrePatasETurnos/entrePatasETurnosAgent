@@ -201,3 +201,50 @@ def test_healthz_and_chat_auth_on_port_8000(decoy_image: str, mounts: list[str])
         assert json.loads(exc.value.read())["error"]["code"] == "unauthorized"
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+def _mapped_port(name: str) -> tuple[str, int]:
+    mapped = subprocess.run(
+        ["docker", "port", name, "8000/tcp"], capture_output=True, text=True, check=True
+    ).stdout.splitlines()[0]
+    host, _, port = mapped.rpartition(":")
+    return host, int(port)
+
+
+def test_chat_websocket_in_the_hardened_image(decoy_image: str, mounts: list[str]) -> None:
+    """Spec 004 T042: handshake, origin check, first-frame auth and the drain, through the image."""
+    from tests.web.ws_raw_client import RawWs, Rejected
+
+    name = _start(decoy_image, mounts, "-p", "127.0.0.1::8000")
+    try:
+        assert "agent.ready" in _events(_wait_ready(name))
+        _, port = _mapped_port(name)
+
+        with pytest.raises(Rejected) as refused:
+            RawWs(port, origin="https://evil.example")
+        assert refused.value.status == 403
+
+        bad = RawWs(port)
+        bad.send_json({"type": "auth", "token": "invalid"})
+        code, seen = bad.expect_close()
+        assert code == 4401 and seen[0]["error"]["code"] == "unauthorized"
+        bad.sock.close()
+
+        # An open socket (authenticated or not) is told to reconnect on SIGTERM, and the
+        # process still exits 0 quickly.
+        idle = RawWs(port)
+        started = time.monotonic()
+        stopper = subprocess.Popen(["docker", "stop", "-t", "10", name])  # noqa: S603
+        code, _ = idle.expect_close(timeout=10)
+        assert code == 1012
+        stopper.wait(15)
+        assert time.monotonic() - started < 10
+        exit_code = subprocess.run(
+            ["docker", "inspect", "-f", "{{.State.ExitCode}}", name],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        assert exit_code == "0"
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)

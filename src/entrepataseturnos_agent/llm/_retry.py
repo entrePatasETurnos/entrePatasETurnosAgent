@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from enum import Enum, auto
 
 import anyio
@@ -71,6 +71,48 @@ async def call_with_retries[T](
                 raise
             if outcome is Outcome.AUTH:
                 raise ProviderAuthError(provider) from None
+            if outcome is Outcome.FAIL:
+                raise ProviderRequestError(provider) from None
+            delay = backoff_base * 2 ** (attempts - 1)
+            out_of_time = deadline is not None and clock() + delay >= deadline
+            if attempts > max_retries or out_of_time:
+                raise ProviderUnavailableError(provider, attempts) from None
+        await sleep(delay)
+
+
+async def stream_with_retries[T](
+    provider: str,
+    items: Callable[[], AsyncIterator[T]],
+    classify: Callable[[Exception], Outcome | None],
+    *,
+    max_retries: int,
+    backoff_base: float,
+    deadline: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], Awaitable[object]] = anyio.sleep,
+) -> AsyncIterator[T]:
+    """Stream variant (spec 004 research R2): retried only until the first item is yielded.
+
+    Once something has reached the person it cannot be taken back, so a later failure is
+    reported as ``ProviderUnavailableError`` instead of being retried.
+    """
+    attempts = 0
+    while True:
+        attempts += 1
+        yielded = False
+        try:
+            async for item in items():
+                yielded = True
+                yield item
+            return
+        except Exception as exc:
+            outcome = classify(exc)
+            if outcome is None:
+                raise
+            if outcome is Outcome.AUTH:
+                raise ProviderAuthError(provider) from None
+            if yielded:
+                raise ProviderUnavailableError(provider, attempts) from None
             if outcome is Outcome.FAIL:
                 raise ProviderRequestError(provider) from None
             delay = backoff_base * 2 ** (attempts - 1)

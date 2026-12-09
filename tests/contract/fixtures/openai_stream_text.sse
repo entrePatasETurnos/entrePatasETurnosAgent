@@ -1,0 +1,12 @@
+data: {"id": "chatcmpl-decoy", "object": "chat.completion.chunk", "created": 0, "model": "decoy-model-1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-decoy", "object": "chat.completion.chunk", "created": 0, "model": "decoy-model-1", "choices": [{"index": 0, "delta": {"content": "Olá! "}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-decoy", "object": "chat.completion.chunk", "created": 0, "model": "decoy-model-1", "choices": [{"index": 0, "delta": {"content": "Como posso ajudar?"}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-decoy", "object": "chat.completion.chunk", "created": 0, "model": "decoy-model-1", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+
+data: {"id": "chatcmpl-decoy", "object": "chat.completion.chunk", "created": 0, "model": "decoy-model-1", "choices": [], "usage": {"prompt_tokens": 812, "completion_tokens": 9, "total_tokens": 821}}
+
+data: [DONE]
+

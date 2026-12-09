@@ -8,6 +8,10 @@ locally, then answers with a model that may look things up through the
 as that person. Changes (booking, cancelling, …) are not available in the chat yet. The contract is
 [specs/003-api-chat-endpoint/contracts/chat-api.md](specs/003-api-chat-endpoint/contracts/chat-api.md).
 
+For a live chat, the site opens a **WebSocket** on the same `/api/chat`: it signs in with the first
+frame, Patu's answer arrives as it is written (with "looking it up…" notices), and the person can stop
+it midway. Protocol: [specs/004-websocket-chat/contracts/chat-websocket.md](specs/004-websocket-chat/contracts/chat-websocket.md).
+
 ## Run with Docker
 
 ```bash

@@ -1,0 +1,10 @@
+data: {"id": "chatcmpl-decoy", "object": "chat.completion.chunk", "created": 0, "model": "decoy-model-1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": null}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-decoy", "object": "chat.completion.chunk", "created": 0, "model": "decoy-model-1", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "type": "function", "function": {"name": "stays_free_dates", "arguments": "{\"start\": "}, "id": "call_decoy_1"}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-decoy", "object": "chat.completion.chunk", "created": 0, "model": "decoy-model-1", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}
+
+data: {"id": "chatcmpl-decoy", "object": "chat.completion.chunk", "created": 0, "model": "decoy-model-1", "choices": [], "usage": {"prompt_tokens": 812, "completion_tokens": 9, "total_tokens": 821}}
+
+data: [DONE]
+
