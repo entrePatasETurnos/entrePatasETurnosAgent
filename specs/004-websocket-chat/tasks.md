@@ -170,7 +170,8 @@ a vanished client is detected by keep-alive; SIGTERM mid-reply → reply finishe
   - *Status 2026-12-08: ruff, ruff format, mypy (strict), bandit, pip-audit, pytest (420 passed) and pre-commit/gitleaks all pass; **`make verify-image` still to run** (needs Docker).*
 - [ ] T045 Walk through `specs/004-websocket-chat/quickstart.md` sections 1–4 locally and record the observed results for the PR description
   - *Status 2026-12-08: walked through locally against the real process with decoy credentials: scenarios 1 (403), 2 (4401 after the auth window), 3 (4401), 10 (POST 401) as expected, no tokens in logs. Scenarios 4–9 need a real model and MCP server; they are covered only by the automated suites so far.*
-- [ ] T046 Open the pull request from `004-websocket-chat` to `main` with a security-review section stating how Principles I–VII are affected (first-frame auth, origin allowlist, no compression, per-connection limits, streaming in both adapters, new log events), the new `wsproto` dependency and its justification, and a link to `contracts/deployment-handoff.md`
+- [X] T046 Open the pull request from `004-websocket-chat` to `main` with a security-review section stating how Principles I–VII are affected (first-frame auth, origin allowlist, no compression, per-connection limits, streaming in both adapters, new log events), the new `wsproto` dependency and its justification, and a link to `contracts/deployment-handoff.md`
+  - *Status 2026-12-08: PR #6 opened.*
 - [ ] T047 After merge: hand off to the deploy repo per `specs/004-websocket-chat/contracts/deployment-handoff.md`: set `AGENT_WS_ALLOWED_ORIGINS` per overlay, pin the new image with `scripts/set-image.sh --name entrepataseturnos/agent`, optionally add the `agent-chat-ws` gate check; run `./scripts/validate.sh --live --overlay production --scope agent` (existing checks pass unchanged)
 
 ---
