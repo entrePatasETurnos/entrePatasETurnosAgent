@@ -1,0 +1,89 @@
+# Local lab: the agent and the MCP server on your machine, with production data.
+#
+#   docker compose up --build        start (rebuilds after you change code)
+#   docker compose watch             start, and rebuild the agent whenever you save a file in src/
+#   docker compose logs -f agent     see what it is doing
+#
+#   agent  ws://localhost:8000/api/chat     http://localhost:8000/healthz
+#   MCP    http://localhost:8001/mcp        http://localhost:8001/healthz
+#
+# The three containers share ONE network (the one `mcp` owns), so they reach each other on
+# 127.0.0.1, like processes on the same machine. Why: in production the MCP server checks callers
+# with Kubernetes, which does not exist here. It only lets that check be turned off when it listens
+# on 127.0.0.1. `mcp-port` is the small relay that makes that address reachable from your Mac.
+# All ports are open to this machine only, never to your Wi-Fi.
+
+name: eptu-lab
+
+services:
+  mcp:
+    build: ${MCP_REPO:-../entrePatasETurnosMCP}
+    environment:
+      MCP_HOST: 127.0.0.1
+      MCP_PORT: "9001"
+      MCP_AUTH_DISABLED: "true"
+      MCP_API_BASE_URL: https://api.entrepataseturnos.com
+    ports:
+      - "127.0.0.1:8000:8000" # agent
+      - "127.0.0.1:8001:8001" # MCP, through mcp-port
+    healthcheck:
+      interval: 5s
+      start_period: 10s
+
+  mcp-port:
+    image: alpine/socat:1.8.0.3
+    command: TCP-LISTEN:8001,fork,reuseaddr TCP:127.0.0.1:9001
+    network_mode: service:mcp
+    init: true
+
+  agent:
+    build: .
+    network_mode: service:mcp
+    depends_on:
+      mcp:
+        condition: service_healthy
+    # Optional: your own settings and secrets (e.g. a model API key). Git-ignored.
+    env_file:
+      - path: .env
+        required: false
+    # These win over .env, so an old .env cannot break the lab.
+    environment:
+      AGENT_HOST: 0.0.0.0
+      AGENT_PORT: "8000"
+      MCP_URL: http://127.0.0.1:9001/mcp
+      MCP_TOKEN_FILE: /etc/lab/mcp-token
+      AUTH_JWT_PUBLIC_KEY_FILE: /etc/lab/jwt-public.pem
+      AUTH_JWT_ISSUER: https://entrepataseturnos.com.br
+      AGENT_WS_ALLOWED_ORIGINS: http://localhost:3000
+    configs:
+      - source: mcp-token
+        target: /etc/lab/mcp-token
+      - source: jwt-public
+        target: /etc/lab/jwt-public.pem
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    develop:
+      watch:
+        - action: rebuild
+          path: src
+        - action: rebuild
+          path: pyproject.toml
+
+configs:
+  # The local MCP server does not check this; the agent just needs a file to read.
+  mcp-token:
+    content: local-lab
+  # The API's PUBLIC key (not a secret): how the agent checks that a sign-in token is real.
+  # Copied from deployEntrePatasETurnos/k8s/overlays/production/agent/jwt-public.pem; if every sign-in is
+  # refused with "bad_signature", the API changed its key: paste the new public one here.
+  jwt-public:
+    content: |
+      -----BEGIN PUBLIC KEY-----
+      MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsL9ODAaZA1OhwxEWK5DM
+      vlNV9N9c242LOZJFgK464iRx3kkLOV6vSVHJ7hBKYSQbdgyOcbSCh//926PcrsTD
+      L8e/hSLXSsU1+4kCoDR2RC519+oYdE/HXLCDX2z0TOlTmcHomK2detLoOGhhB91p
+      x+DlvBEttVwqjGQIf5MNLGiscwToh43RL7FG8ldCTlwRJPbOkLR9ieg/GpkS+7dP
+      YwcyvTE4yamRhrManu7EhDzc7SluY3fBhsTGARglqQWskIYWNL9r0Kw/ycYvpZjd
+      bjlsC4RedB/AQ5nZNllQw8WDFoMc1cJacyDiNRVYFqVOqeFUzOKEjuh15331TZmM
+      NQIDAQAB
+      -----END PUBLIC KEY-----

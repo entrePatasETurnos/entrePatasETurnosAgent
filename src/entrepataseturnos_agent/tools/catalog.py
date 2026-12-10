@@ -1,9 +1,8 @@
-"""The tools Patu may use right now, and Patu's instructions.
+"""The tools Patu may use right now, and the server's instructions.
 
 See contracts/mcp-client.md and data-model §5. Cached for 5 minutes. Effective tools = allowlist ∩
 the server's ``tools/list`` ∩ read-only markers, with an object ``inputSchema``. A failed refresh
-keeps the stale entry; with nothing ever fetched the built-in instructions are used and no tools
-are offered.
+keeps the stale entry; with nothing ever fetched there are no instructions and no tools.
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ import mcp_types as types
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
-from entrepataseturnos_agent.chat.prompt import FALLBACK_INSTRUCTIONS
 from entrepataseturnos_agent.llm.port import ToolSpec
 from entrepataseturnos_agent.log import get_logger
 from entrepataseturnos_agent.tools.client import McpClient, McpUnavailable
@@ -51,7 +49,7 @@ class RenderedResult:
     truncated: bool
 
 
-FALLBACK_ENTRY = CatalogEntry(instructions=FALLBACK_INSTRUCTIONS, tools=(), fetched=False)
+FALLBACK_ENTRY = CatalogEntry(instructions="", tools=(), fetched=False)
 
 
 def _is_read_only(tool: types.Tool) -> bool:
@@ -92,7 +90,7 @@ def build_entry(
             )
             validators[name] = Draft202012Validator(schema)
     entry = CatalogEntry(
-        instructions=instructions or FALLBACK_INSTRUCTIONS,
+        instructions=instructions or "",
         tools=tuple(specs),
         validators=validators,
     )

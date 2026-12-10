@@ -5,14 +5,12 @@ See contracts/mcp-client.md and research R7.
 
 from __future__ import annotations
 
-import io
 import socket
 import time
 from pathlib import Path
 
 import pytest
 
-from entrepataseturnos_agent.chat.prompt import FALLBACK_INSTRUCTIONS
 from entrepataseturnos_agent.tools.catalog import ToolCatalog
 from entrepataseturnos_agent.tools.client import (
     McpClient,
@@ -22,9 +20,7 @@ from entrepataseturnos_agent.tools.client import (
 )
 from entrepataseturnos_agent.tools.registry import ENTREPATAS_MCP
 from tests.contract.mcp_stub import StubMcp, serve
-from tests.fakes import FakeModel, text, tool
 from tests.support import caller
-from tests.web.conftest import bearer, events, make_harness
 
 pytestmark = pytest.mark.anyio
 
@@ -70,22 +66,6 @@ async def test_two_401_fail_as_unauthorized(tmp_path: Path) -> None:
     assert stub.calls == []
 
 
-async def test_401_twice_during_a_chat_is_503_and_audited(
-    mcp_stub: StubMcp, tmp_path: Path, logs: io.StringIO
-) -> None:
-    model = FakeModel(script=[text("Olá"), tool("profile_me"), text("never")])
-    harness = make_harness(mcp_stub, model, tmp_path)
-    async with harness.client() as client:
-        first = await client.post("/api/chat", json={"message": "oi"}, headers=bearer())
-        mcp_stub.accepted_tokens = {"not-ours"}  # the server stops accepting the agent
-        second = await client.post("/api/chat", json={"message": "meu perfil"}, headers=bearer())
-    await harness.mcp.aclose()
-    assert first.status_code == 200
-    assert second.status_code == 503
-    assert second.json()["error"]["code"] == "unavailable"
-    assert events(logs, "audit.tool_call")[-1]["outcome"] == "unauthorized"
-
-
 async def test_server_down_is_unavailable_quickly(tmp_path: Path) -> None:
     (tmp_path / "t").write_text("svc")
     client = McpClient(closed_port_url(), ENTREPATAS_MCP, build_http_client(tmp_path / "t"))
@@ -122,11 +102,11 @@ async def test_stale_catalog_is_kept_when_a_refresh_fails(tmp_path: Path) -> Non
     assert "stays_free_dates" in stale.names
 
 
-async def test_never_fetched_and_down_uses_the_fallback(tmp_path: Path) -> None:
+async def test_never_fetched_and_down_is_empty(tmp_path: Path) -> None:
     (tmp_path / "t").write_text("svc")
     client = McpClient(closed_port_url(), ENTREPATAS_MCP, build_http_client(tmp_path / "t"))
     entry = await ToolCatalog(client).get(timeout=2)
     await client.aclose()
-    assert entry.instructions == FALLBACK_INSTRUCTIONS
+    assert entry.instructions == ""
     assert entry.tools == ()
     assert entry.fetched is False

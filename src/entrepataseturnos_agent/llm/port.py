@@ -114,20 +114,9 @@ class ProviderRequestError(ProviderError):
         super().__init__(provider, f"{provider} refused the request")
 
 
-class ProviderModelError(ProviderError):
-    """The configured model does not exist for these credentials."""
-
-    def __init__(self, provider: str) -> None:
-        super().__init__(provider, f"{provider} does not offer the configured model")
-
-
 @runtime_checkable
 class LLMProvider(Protocol):
     name: str
-
-    def verify_credentials(self) -> None:
-        """Make a lightweight authenticated call. Raise ProviderError subclasses on failure."""
-        ...
 
     async def complete(
         self,

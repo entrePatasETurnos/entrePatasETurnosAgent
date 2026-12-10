@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import io
 import socket
-import threading
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
 
 from tests.contract.mcp_stub import StubMcp
-from tests.fakes import FakeModel, text
+from tests.fakes import FakeCore
 from tests.support import sign
 from tests.web.conftest import events
 from tests.web.ws_raw_client import RawWs
@@ -31,33 +29,18 @@ def connected(port: int) -> RawWs:
     return ws
 
 
-def post_chat(port: int, results: list[int]) -> None:
-    request = urllib.request.Request(  # noqa: S310 - local test server
-        f"http://127.0.0.1:{port}/api/chat",
-        data=b'{"message": "oi"}',
-        headers={"Authorization": f"Bearer {sign()}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=30) as resp:  # noqa: S310
-        results.append(resp.status)
-
-
 def test_drain_finishes_running_replies_then_closes_1012(
     mcp_stub: StubMcp, tmp_path: Path, logs: io.StringIO
 ) -> None:
     # Each reply streams 44 chars, 2 at a time, 0.1 s apart: about 2.2 s.
-    model = FakeModel(respond=lambda *_: text(LONG), delta_size=2, delta_delay=0.1)
-    harness = make_ws_harness(mcp_stub, model, tmp_path)
+    core = FakeCore(LONG, delta_size=2, delta_delay=0.1)
+    harness = make_ws_harness(mcp_stub, core, tmp_path)
     with running(harness) as server:
         idle = connected(server.port)
         busy = connected(server.port)
         busy.send_json({"type": "chat", "id": "m1", "message": "oi"})
         assert busy.recv()["type"] == "ack"
         assert busy.recv()["type"] == "delta"
-        posted: list[int] = []
-        poster = threading.Thread(target=post_chat, args=(server.port, posted))
-        poster.start()
-        time.sleep(0.3)  # the POST is in flight
 
         server.stop()
 
@@ -75,9 +58,6 @@ def test_drain_finishes_running_replies_then_closes_1012(
         assert [e["type"] for e in rest][-1] == "done" and rest[-1]["finish"] == "complete"
         text_sent = "".join(e["text"] for e in rest if e["type"] == "delta")
         assert LONG.endswith(text_sent) and len(text_sent) > 0
-
-        poster.join(10)
-        assert posted == [200]  # the POST in flight completed as well
         server.join()
     assert harness.state.draining
     closes = {e["close_code"] for e in events(logs, "ws.closed")}
@@ -85,8 +65,8 @@ def test_drain_finishes_running_replies_then_closes_1012(
 
 
 def test_drain_budget_cuts_a_long_reply(mcp_stub: StubMcp, tmp_path: Path) -> None:
-    model = FakeModel(respond=lambda *_: text("x" * 400), delta_size=1, delta_delay=0.05)
-    harness = make_ws_harness(mcp_stub, model, tmp_path)
+    core = FakeCore("x" * 400, delta_size=1, delta_delay=0.05)
+    harness = make_ws_harness(mcp_stub, core, tmp_path)
     with running(harness, graceful_seconds=2) as server:
         ws = connected(server.port)
         ws.send_json({"type": "chat", "id": "m1", "message": "oi"})

@@ -1,8 +1,8 @@
 """The chat WebSocket on ``/api/chat`` (spec 004, contracts/chat-websocket.md).
 
 One ``ChatConnection`` per socket: the first frame must authenticate (the token never travels
-in the URL), then ``chat`` frames are answered as a stream of events by the same ``ChatService``
-that serves ``POST /api/chat``. At most one reply runs per connection; ``stop`` cancels it.
+in the URL), then ``chat`` frames are answered as a stream of events by the agent's core
+(``chat/service.py``). At most one reply runs per connection; ``stop`` cancels it.
 
 Inside a connection (research R7):
 
@@ -33,7 +33,7 @@ from anyio.abc import TaskGroup
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.websockets import WebSocket
 
-from entrepataseturnos_agent.chat.service import ChatService, ChatStats, Finish
+from entrepataseturnos_agent.chat.port import ChatCore, ChatStats, Finish
 from entrepataseturnos_agent.llm.port import ProviderError
 from entrepataseturnos_agent.log import get_logger, new_request_correlation_id
 from entrepataseturnos_agent.tools.client import McpUnavailable
@@ -264,7 +264,7 @@ class ChatConnection:
         websocket: WebSocket,
         *,
         hub: ConnectionHub,
-        chat: ChatService | None,
+        chat: ChatCore | None,
         verifier: JwtVerifier,
         limits: ChatLimits,
         settings: WsSettings,
@@ -506,7 +506,7 @@ class ChatConnection:
     # --- one reply -------------------------------------------------------------------------
 
     async def _run_reply(
-        self, chat: ChatService, frame: ChatFrame, identity: CallerIdentity, reply: _Reply
+        self, chat: ChatCore, frame: ChatFrame, identity: CallerIdentity, reply: _Reply
     ) -> None:
         # The task's own context: this correlation ID is on every log line and MCP call of
         # this message only (log.py ContextVar).
@@ -536,7 +536,7 @@ class ChatConnection:
 
     async def _answer(
         self,
-        chat: ChatService,
+        chat: ChatCore,
         frame: ChatFrame,
         identity: CallerIdentity,
         reply: _Reply,

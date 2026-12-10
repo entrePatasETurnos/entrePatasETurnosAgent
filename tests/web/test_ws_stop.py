@@ -5,16 +5,14 @@ from __future__ import annotations
 import io
 import json
 import time
-from collections.abc import Sequence
 from pathlib import Path
 
 import anyio
 from starlette.testclient import TestClient
 
-from entrepataseturnos_agent.llm.port import ExchangeItem, ModelTurn, ToolSpec
 from tests.contract.mcp_stub import StubMcp
-from tests.fakes import FakeModel, text, tool, tool_rounds
-from tests.web.conftest import bearer, events
+from tests.fakes import FakeCore
+from tests.web.conftest import events
 from tests.web.ws_support import (
     auth,
     chat,
@@ -27,23 +25,12 @@ from tests.web.ws_support import (
 )
 
 
-def two_slow_tools(
-    system: str, exchange: Sequence[ExchangeItem], tools: Sequence[ToolSpec]
-) -> ModelTurn:
-    rounds = len(tool_rounds(exchange))
-    if rounds == 0:
-        return tool("profile_me")
-    if rounds == 1:
-        return tool("stays_list_mine", {"page": 0, "size": 20}, call_id="c2")
-    return text("Pronto.")
-
-
 def test_stop_cancels_within_two_seconds(
     mcp_stub: StubMcp, tmp_path: Path, logs: io.StringIO
 ) -> None:
     mcp_stub.tool_delay = 3.0
-    model = FakeModel(respond=two_slow_tools)
-    harness = make_ws_harness(mcp_stub, model, tmp_path)
+    core = FakeCore("Pronto.", tool="profile_me")
+    harness = make_ws_harness(mcp_stub, core, tmp_path)
     with TestClient(harness.app) as client, connect(client) as ws:
         auth(ws)
         chat(ws, "m1", "minhas reservas")
@@ -56,20 +43,19 @@ def test_stop_cancels_within_two_seconds(
         assert done["type"] == "done" and done["finish"] == "cancelled" and done["id"] == "m1"
 
         # The connection is usable again.
-        model.respond = lambda *_: text("oi")
+        core.tool = None
         chat(ws, "m2", "oi")
         assert collect_reply(ws, "m2")[-1]["finish"] == "complete"
 
-    # The in-flight tool call was cancelled; no second tool or model call ever started.
+    # The in-flight tool call was cancelled; no second tool or core call ever started.
     tools = events(logs, "audit.tool_call")
     assert [t["outcome"] for t in tools] == ["cancelled"]
-    assert len(model.calls) == 2  # m1's first turn, m2's answer
     cancelled = events(logs, "chat.cancelled")
     assert [c["reason"] for c in cancelled] == ["stop"]
 
 
 def test_stop_for_unknown_or_finished_reply_is_ignored(mcp_stub: StubMcp, tmp_path: Path) -> None:
-    harness = make_ws_harness(mcp_stub, FakeModel(respond=lambda *_: text("oi")), tmp_path)
+    harness = make_ws_harness(mcp_stub, FakeCore(), tmp_path)
     with TestClient(harness.app) as client, connect(client) as ws:
         auth(ws)
         chat(ws, "m1", "oi")
@@ -83,11 +69,11 @@ def test_stop_for_unknown_or_finished_reply_is_ignored(mcp_stub: StubMcp, tmp_pa
 
 
 def test_second_message_while_busy_gets_busy(mcp_stub: StubMcp, tmp_path: Path) -> None:
-    async def slow(*_: object) -> ModelTurn:
+    async def slow() -> str:
         await anyio.sleep(0.5)
-        return text("primeira")
+        return "primeira"
 
-    harness = make_ws_harness(mcp_stub, FakeModel(respond=slow), tmp_path)
+    harness = make_ws_harness(mcp_stub, FakeCore(slow), tmp_path)
     with TestClient(harness.app) as client, connect(client) as ws:
         auth(ws)
         chat(ws, "m1", "um")
@@ -116,8 +102,8 @@ def test_client_close_cancels_the_reply_and_frees_the_slot(
     mcp_stub: StubMcp, tmp_path: Path, logs: io.StringIO
 ) -> None:
     mcp_stub.tool_delay = 2.0
-    model = FakeModel(respond=two_slow_tools)
-    harness = make_ws_harness(mcp_stub, model, tmp_path, max_concurrent_chats=1)
+    core = FakeCore("Pronto.", tool="profile_me")
+    harness = make_ws_harness(mcp_stub, core, tmp_path, max_concurrent_chats=1)
     with TestClient(harness.app) as client:
         with connect(client) as ws:
             auth(ws)
@@ -129,15 +115,17 @@ def test_client_close_cancels_the_reply_and_frees_the_slot(
         while not events(logs, "chat.cancelled") and time.monotonic() < deadline:
             time.sleep(0.02)
         assert [c["reason"] for c in events(logs, "chat.cancelled")] == ["disconnect"]
-        assert len(model.calls) == 1
+        assert len(core.calls) == 1
 
-        model.respond = lambda *_: text("ok")
-        resp = client.post("/api/chat", json={"message": "oi"}, headers=bearer())
-        assert resp.status_code == 200, resp.text
+        core.tool = None
+        with connect(client) as ws:
+            auth(ws)
+            chat(ws, "m2", "oi")
+            assert collect_reply(ws, "m2")[-1]["type"] == "done"
 
 
 def test_binary_frame_closes_with_1003(mcp_stub: StubMcp, tmp_path: Path) -> None:
-    harness = make_ws_harness(mcp_stub, FakeModel(respond=lambda *_: text("oi")), tmp_path)
+    harness = make_ws_harness(mcp_stub, FakeCore(), tmp_path)
     with TestClient(harness.app) as client, connect(client) as ws:
         auth(ws)
         ws.send_bytes(json.dumps({"type": "chat", "id": "m1", "message": "oi"}).encode())

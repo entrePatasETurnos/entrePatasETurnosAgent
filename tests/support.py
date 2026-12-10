@@ -17,8 +17,6 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from entrepataseturnos_agent.config import Settings
 
 ISSUER = "https://entrepataseturnos.test"
-DECOY_OPENAI = "sk-decoy-openai-000000000000"  # noqa: S105 - decoy test value
-MODEL = "decoy-model-1"
 
 
 @cache
@@ -68,8 +66,6 @@ def agent_env(tmp_path: Path, **overrides: str) -> dict[str, str]:
     """Environment variables for a fully configured agent."""
     key_file, token_file = write_files(tmp_path)
     env = {
-        "OPENAI_API_KEY": DECOY_OPENAI,
-        "LLM_MODEL": MODEL,
         "AUTH_JWT_PUBLIC_KEY_FILE": str(key_file),
         "AUTH_JWT_ISSUER": ISSUER,
         "MCP_URL": "http://127.0.0.1:9/mcp",

@@ -19,8 +19,6 @@ ErrorCode = Literal[
     "unauthorized",
     "not_found",
     "method_not_allowed",
-    "not_acceptable",
-    "payload_too_large",
     "busy",
     "rate_limited",
     "token_expired",
@@ -43,13 +41,11 @@ ERRORS: dict[ErrorCode, ErrorSpec] = {
         401, "A valid sign-in token is required.", {"WWW-Authenticate": "Bearer"}
     ),
     "not_found": ErrorSpec(404, "Not found."),
-    "method_not_allowed": ErrorSpec(405, "Method not allowed.", {"Allow": "POST"}),
-    "not_acceptable": ErrorSpec(406, "Only application/json replies are available."),
-    "payload_too_large": ErrorSpec(413, "The request body is too large."),
+    "method_not_allowed": ErrorSpec(405, "Method not allowed.", {"Allow": "GET, HEAD"}),
     "busy": ErrorSpec(
         503, "Too many conversations right now. Try again shortly.", {"Retry-After": "5"}
     ),
-    # spec 004: sent only as WebSocket error events, never by POST /api/chat.
+    # spec 004: sent only as WebSocket error events.
     "rate_limited": ErrorSpec(429, "Too many messages. Wait a moment."),
     "token_expired": ErrorSpec(401, "Your sign-in expired. Refresh it to continue."),
     "unavailable": ErrorSpec(

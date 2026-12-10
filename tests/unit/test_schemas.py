@@ -9,8 +9,6 @@ from pydantic import ValidationError
 
 from entrepataseturnos_agent.web.schemas import (
     ChatLimits,
-    ChatReply,
-    ReplyMessage,
     parse_chat_request,
 )
 
@@ -85,12 +83,3 @@ def test_defaults_apply_without_explicit_limits() -> None:
     assert parse({"message": "x" * 4000}, ChatLimits()).message == "x" * 4000
     with pytest.raises(ValidationError):
         parse({"message": "x" * 4001}, ChatLimits())
-
-
-def test_reply_shape() -> None:
-    reply = ChatReply(reply=ReplyMessage(text="Olá"), finish="complete", correlation_id="ab" * 16)
-    assert reply.model_dump(mode="json") == {
-        "reply": {"role": "assistant", "text": "Olá"},
-        "finish": "complete",
-        "correlation_id": "ab" * 16,
-    }

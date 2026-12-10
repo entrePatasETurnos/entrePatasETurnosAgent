@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import time
 from pathlib import Path
 
 import anyio
@@ -11,9 +10,9 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from entrepataseturnos_agent.llm.port import ModelTurn
+from entrepataseturnos_agent.tools.client import McpUnavailable
 from tests.contract.mcp_stub import StubMcp, serve
-from tests.fakes import FakeModel, text, tool
+from tests.fakes import FakeCore
 from tests.web.conftest import events
 from tests.web.ws_support import (
     FakeClock,
@@ -28,15 +27,15 @@ from tests.web.ws_support import (
 )
 
 
-def ok_model() -> FakeModel:
-    return FakeModel(respond=lambda *_: text("oi"))
+def ok_model() -> FakeCore:
+    return FakeCore()
 
 
 def test_message_rate_limit(mcp_stub: StubMcp, tmp_path: Path) -> None:
     clock = FakeClock()
-    model = ok_model()
+    core = ok_model()
     harness = make_ws_harness(
-        mcp_stub, model, tmp_path, ws={"messages_per_minute": 2, "clock": clock}
+        mcp_stub, core, tmp_path, ws={"messages_per_minute": 2, "clock": clock}
     )
     with TestClient(harness.app) as client, connect(client) as ws:
         auth(ws)
@@ -49,7 +48,7 @@ def test_message_rate_limit(mcp_stub: StubMcp, tmp_path: Path) -> None:
         assert limited["type"] == "error" and limited["id"] == "m3"
         assert limited["error"]["code"] == "rate_limited"
         assert limited["retry_after"] == 40  # m1 leaves the window 60 s after it was sent
-        assert len(model.calls) == 2
+        assert len(core.calls) == 2
         clock.advance(41)
         chat(ws, "m4", "oi")
         assert collect_reply(ws, "m4")[-1]["type"] == "done"
@@ -107,24 +106,26 @@ def test_connection_cap(mcp_stub: StubMcp, tmp_path: Path, logs: io.StringIO) ->
 
 def test_mcp_down_is_a_per_message_error(tmp_path: Path, logs: io.StringIO) -> None:
     stub = StubMcp()
-    model = FakeModel(script=[text("Olá"), tool("profile_me"), text("ainda aqui")])
+    core = FakeCore()
     with serve(stub):
-        harness = make_ws_harness(stub, model, tmp_path)
+        harness = make_ws_harness(stub, core, tmp_path)
         client = TestClient(harness.app)
         client.__enter__()
         ws_cm = connect(client)
         ws = ws_cm.__enter__()
         auth(ws)
-        chat(ws, "m0", "oi")  # warms the tool catalog while the MCP server is up
+        chat(ws, "m0", "oi")
         assert collect_reply(ws, "m0")[-1]["type"] == "done"
     try:
-        # The MCP server is down now; the catalog is still cached, so the tool call fails.
+        # The MCP server is down now.
+        core.reply = McpUnavailable("down")
         chat(ws, "m1", "perfil")
         reply = collect_reply(ws, "m1")
         assert reply[-1]["type"] == "error"
         assert reply[-1]["error"]["code"] == "unavailable" and reply[-1]["retry_after"] == 30
         assert reply[-1]["correlation_id"] == reply[0]["correlation_id"]
         # Still usable, and health is unaffected.
+        core.reply = "ainda aqui"
         chat(ws, "m2", "oi")
         assert collect_reply(ws, "m2")[-1]["type"] == "done"
         assert client.get("/healthz").status_code == 200
@@ -134,33 +135,35 @@ def test_mcp_down_is_a_per_message_error(tmp_path: Path, logs: io.StringIO) -> N
     assert events(logs, "chat.failed")[-1]["error_code"] == "unavailable"
 
 
-def test_reply_deadline_is_a_timeout_event(mcp_stub: StubMcp, tmp_path: Path) -> None:
-    async def stuck(*_: object) -> ModelTurn:
-        await anyio.sleep(30)
-        return text("tarde demais")
-
-    harness = make_ws_harness(
-        mcp_stub, FakeModel(respond=stuck), tmp_path, request_deadline_seconds=1.0
-    )
-    started = time.monotonic()
+def test_a_timeout_in_the_core_is_a_timeout_event(mcp_stub: StubMcp, tmp_path: Path) -> None:
+    harness = make_ws_harness(mcp_stub, FakeCore(TimeoutError()), tmp_path)
     with TestClient(harness.app) as client, connect(client) as ws:
         auth(ws)
         chat(ws, "m1", "oi")
-        reply = collect_reply(ws, "m1")
-        assert reply[-1]["error"]["code"] == "timeout"
-        assert time.monotonic() - started < 3
-        send(ws, {"type": "stop", "id": "m1"})  # the connection is still open
-        harness.model.respond = lambda *_: text("oi")
+        assert collect_reply(ws, "m1")[-1]["error"]["code"] == "timeout"
+        harness.core.reply = "oi"  # the connection is still open
         chat(ws, "m2", "oi")
         assert collect_reply(ws, "m2")[-1]["type"] == "done"
 
 
-def test_shared_reply_capacity_with_post(mcp_stub: StubMcp, tmp_path: Path) -> None:
-    async def slow(*_: object) -> ModelTurn:
-        await anyio.sleep(0.5)
-        return text("oi")
+def test_a_crash_in_the_core_is_an_internal_event(
+    mcp_stub: StubMcp, tmp_path: Path, logs: io.StringIO
+) -> None:
+    harness = make_ws_harness(mcp_stub, FakeCore(ValueError("detalhe secreto")), tmp_path)
+    with TestClient(harness.app) as client, connect(client) as ws:
+        auth(ws)
+        chat(ws, "m1", "oi")
+        reply = collect_reply(ws, "m1")
+    assert reply[-1]["error"]["code"] == "internal"
+    assert "detalhe secreto" not in str(reply) + logs.getvalue()
 
-    harness = make_ws_harness(mcp_stub, FakeModel(respond=slow), tmp_path, max_concurrent_chats=1)
+
+def test_shared_reply_capacity(mcp_stub: StubMcp, tmp_path: Path) -> None:
+    async def slow() -> str:
+        await anyio.sleep(0.5)
+        return "oi"
+
+    harness = make_ws_harness(mcp_stub, FakeCore(slow), tmp_path, max_concurrent_chats=1)
     with TestClient(harness.app) as client, connect(client) as a, connect(client) as b:
         auth(a)
         auth(b)

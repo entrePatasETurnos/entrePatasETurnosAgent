@@ -1,6 +1,0 @@
-{"id": "msg_scrubbed", "type": "message", "role": "assistant", "model": "decoy-model-1",
- "content": [{"type": "text", "text": "Vou verificar."},
-             {"type": "tool_use", "id": "toolu_b1", "name": "stays_check_in_times", "input": {"date": "2027-01-10"}},
-             {"type": "tool_use", "id": "toolu_b2", "name": "profile_me", "input": {}}],
- "stop_reason": "tool_use", "stop_sequence": null,
- "usage": {"input_tokens": 950, "output_tokens": 40}}

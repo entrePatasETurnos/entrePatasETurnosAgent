@@ -31,9 +31,6 @@ HARDENED = [
     "--security-opt",
     "no-new-privileges",
 ]
-DUMMY_KEY = "sk-decoy-runtime-0000000000"  # noqa: S105 - decoy test value
-
-
 KEY_IN_CONTAINER = "/etc/eptu/auth/jwt-public.pem"
 TOKEN_IN_CONTAINER = "/var/run/secrets/mcp/token"
 
@@ -61,9 +58,6 @@ def mounts(tmp_path: Path) -> Iterator[list[str]]:
 
 def _agent_env(**overrides: str) -> list[str]:
     env = {
-        "OPENAI_API_KEY": DUMMY_KEY,
-        "AGENT_VERIFY_CREDENTIALS": "false",
-        "LLM_MODEL": "placeholder",
         "AUTH_JWT_PUBLIC_KEY_FILE": KEY_IN_CONTAINER,
         "AUTH_JWT_ISSUER": "https://entrepataseturnos.test",
         "MCP_URL": "http://127.0.0.1:9/mcp",  # nothing listens there
@@ -117,7 +111,7 @@ def test_id_is_uid_10001(decoy_image: str) -> None:
     assert out.startswith("uid=10001")
 
 
-def test_missing_key_fails_fast_without_traceback(decoy_image: str) -> None:
+def test_missing_settings_fail_fast_without_traceback(decoy_image: str) -> None:
     started = time.monotonic()
     proc = subprocess.run(
         ["docker", "run", "--rm", *HARDENED, decoy_image], capture_output=True, text=True
@@ -127,7 +121,7 @@ def test_missing_key_fails_fast_without_traceback(decoy_image: str) -> None:
     output = proc.stdout + proc.stderr
     assert "Traceback" not in output
     assert "config.invalid" in _events(proc.stdout)
-    for name in ("OPENAI_API_KEY", "LLM_MODEL", "AUTH_JWT_PUBLIC_KEY_FILE", "MCP_URL"):
+    for name in ("AUTH_JWT_PUBLIC_KEY_FILE", "MCP_URL"):
         assert name in proc.stdout
 
 
@@ -165,13 +159,12 @@ def test_hardened_run_reaches_ready_and_stops_gracefully(
         assert code == "0"
         logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True).stdout
         assert _events(logs)[-2:] == ["agent.stopping", "agent.stopped"]
-        assert DUMMY_KEY not in logs
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
 
-def test_healthz_and_chat_auth_on_port_8000(decoy_image: str, mounts: list[str]) -> None:
-    """Probes hit GET :8000/healthz; the release gate POSTs {} to /api/chat without a token."""
+def test_healthz_on_port_8000(decoy_image: str, mounts: list[str]) -> None:
+    """Probes hit GET :8000/healthz."""
     name = _start(decoy_image, mounts, "-p", "127.0.0.1::8000")
     try:
         mapped = subprocess.run(
@@ -186,19 +179,6 @@ def test_healthz_and_chat_auth_on_port_8000(decoy_image: str, mounts: list[str])
             except (urllib.error.URLError, ConnectionError):
                 time.sleep(0.2)
         assert status == 200
-
-        request = urllib.request.Request(  # noqa: S310
-            f"http://{mapped}/api/chat",
-            data=b"{}",
-            method="POST",
-            headers={"Content-Type": "application/json"},
-        )
-        with pytest.raises(urllib.error.HTTPError) as exc:
-            urllib.request.urlopen(request, timeout=5)  # noqa: S310
-        assert exc.value.code == 401
-        assert exc.value.headers["WWW-Authenticate"].startswith("Bearer")
-        assert exc.value.headers["Content-Type"].startswith("application/json")
-        assert json.loads(exc.value.read())["error"]["code"] == "unauthorized"
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 

@@ -1,6 +1,0 @@
-{"id": "chatcmpl-scrubbed", "object": "chat.completion", "created": 1765000000, "model": "decoy-model-1",
- "choices": [{"index": 0, "finish_reason": "tool_calls", "logprobs": null,
-   "message": {"role": "assistant", "content": "Vou verificar.", "refusal": null, "tool_calls": [
-     {"id": "call_b1", "type": "function", "function": {"name": "stays_check_in_times", "arguments": "{\"date\":\"2027-01-10\"}"}},
-     {"id": "call_b2", "type": "function", "function": {"name": "profile_me", "arguments": "{}"}}]}}],
- "usage": {"prompt_tokens": 950, "completion_tokens": 40, "total_tokens": 990}}

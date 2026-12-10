@@ -11,7 +11,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from tests.contract.mcp_stub import StubMcp
-from tests.fakes import FakeModel, text
+from tests.fakes import FakeCore
 from tests.support import ISSUER, rsa_key, sign
 from tests.web.conftest import events
 from tests.web.ws_support import ORIGIN, connect, expect_close, make_ws_harness, recv, send
@@ -43,29 +43,29 @@ def forged_tokens() -> dict[str, str]:
 
 
 @pytest.fixture
-def setup(mcp_stub: StubMcp, tmp_path: Path) -> tuple[TestClient, FakeModel, StubMcp]:
-    model = FakeModel(respond=lambda *_: text("oi"))
-    harness = make_ws_harness(mcp_stub, model, tmp_path, ws={"auth_timeout_seconds": 1.0})
-    return TestClient(harness.app), model, mcp_stub
+def setup(mcp_stub: StubMcp, tmp_path: Path) -> tuple[TestClient, FakeCore, StubMcp]:
+    core = FakeCore()
+    harness = make_ws_harness(mcp_stub, core, tmp_path, ws={"auth_timeout_seconds": 1.0})
+    return TestClient(harness.app), core, mcp_stub
 
 
-def assert_nothing_ran(model: FakeModel, stub: StubMcp, logs: io.StringIO) -> None:
-    assert model.calls == []
+def assert_nothing_ran(core: FakeCore, stub: StubMcp, logs: io.StringIO) -> None:
+    assert core.calls == []
     assert stub.calls == [] and stub.http == []
     assert events(logs, "audit.model_call") == [] and events(logs, "audit.tool_call") == []
 
 
 @pytest.mark.parametrize("name", sorted(forged_tokens()))
 def test_bad_tokens_are_refused_with_4401(
-    setup: tuple[TestClient, FakeModel, StubMcp], logs: io.StringIO, name: str
+    setup: tuple[TestClient, FakeCore, StubMcp], logs: io.StringIO, name: str
 ) -> None:
-    client, model, stub = setup
+    client, core, stub = setup
     token = forged_tokens()[name]
     with connect(client) as ws:
         send(ws, {"type": "auth", "token": token})
         seen = expect_close(ws, 4401)
     assert seen == [{"type": "error", "error": UNAUTHORIZED}]
-    assert_nothing_ran(model, stub, logs)
+    assert_nothing_ran(core, stub, logs)
     rejected = events(logs, "ws.auth_rejected")
     assert len(rejected) == 1 and rejected[0]["reason"]
     assert token not in logs.getvalue()
@@ -81,49 +81,49 @@ def test_bad_tokens_are_refused_with_4401(
     ],
 )
 def test_first_frame_must_be_auth(
-    setup: tuple[TestClient, FakeModel, StubMcp], logs: io.StringIO, first: dict[str, object]
+    setup: tuple[TestClient, FakeCore, StubMcp], logs: io.StringIO, first: dict[str, object]
 ) -> None:
-    client, model, stub = setup
+    client, core, stub = setup
     with connect(client) as ws:
         send(ws, first)
         assert expect_close(ws, 4401) == [{"type": "error", "error": UNAUTHORIZED}]
-    assert_nothing_ran(model, stub, logs)
+    assert_nothing_ran(core, stub, logs)
 
 
 def test_invalid_json_first_is_refused(
-    setup: tuple[TestClient, FakeModel, StubMcp], logs: io.StringIO
+    setup: tuple[TestClient, FakeCore, StubMcp], logs: io.StringIO
 ) -> None:
-    client, model, stub = setup
+    client, core, stub = setup
     with connect(client) as ws:
         ws.send_text("not json")
         expect_close(ws, 4401)
-    assert_nothing_ran(model, stub, logs)
+    assert_nothing_ran(core, stub, logs)
 
 
 def test_silence_is_closed_after_the_auth_timeout(
-    setup: tuple[TestClient, FakeModel, StubMcp], logs: io.StringIO
+    setup: tuple[TestClient, FakeCore, StubMcp], logs: io.StringIO
 ) -> None:
-    client, model, stub = setup
+    client, core, stub = setup
     started = time.monotonic()
     with connect(client) as ws:
         assert expect_close(ws, 4401, timeout=5) == [{"type": "error", "error": UNAUTHORIZED}]
     assert 0.9 <= time.monotonic() - started < 3
     assert [r["reason"] for r in events(logs, "ws.auth_rejected")] == ["timeout"]
-    assert_nothing_ran(model, stub, logs)
+    assert_nothing_ran(core, stub, logs)
 
 
 def test_token_in_the_query_string_is_ignored(
-    setup: tuple[TestClient, FakeModel, StubMcp], logs: io.StringIO
+    setup: tuple[TestClient, FakeCore, StubMcp], logs: io.StringIO
 ) -> None:
-    client, model, stub = setup
+    client, core, stub = setup
     with connect(client, path=f"/api/chat?token={sign()}") as ws:
         send(ws, {"type": "chat", "id": "m1", "message": "oi"})
         expect_close(ws, 4401)
-    assert_nothing_ran(model, stub, logs)
+    assert_nothing_ran(core, stub, logs)
 
 
 def test_valid_token_gets_ready_with_its_expiry(
-    setup: tuple[TestClient, FakeModel, StubMcp], logs: io.StringIO
+    setup: tuple[TestClient, FakeCore, StubMcp], logs: io.StringIO
 ) -> None:
     client, _, _ = setup
     token = sign(exp_in=600)

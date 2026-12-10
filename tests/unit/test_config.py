@@ -5,10 +5,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from entrepataseturnos_agent.config import ConfigError, load_settings
-from tests.support import ISSUER, MODEL, agent_env, public_pem, rsa_key
-
-DECOY_OPENAI = "sk-decoy-openai-000000000000"  # noqa: S105 - decoy test value
-DECOY_ANTHROPIC = "sk-ant-decoy-000000000000"  # noqa: S105 - decoy test value
+from tests.support import ISSUER, agent_env, public_pem, rsa_key
 
 
 @pytest.fixture
@@ -20,86 +17,6 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, str]:
     return values
 
 
-def test_defaults_with_openai_key(env: dict[str, str]) -> None:
-    s = load_settings()
-    assert s.llm_provider == "openai"
-    assert s.verify_credentials is True
-    assert s.log_level == "INFO"
-    assert s.openai_api_key is not None
-    assert s.openai_api_key.get_secret_value() == env["OPENAI_API_KEY"]
-    assert s.anthropic_api_key is None
-
-
-def test_missing_openai_key_reports_name_only(
-    env: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("OPENAI_API_KEY")
-    with pytest.raises(ConfigError) as exc:
-        load_settings()
-    assert exc.value.missing == ["OPENAI_API_KEY"]
-    assert exc.value.invalid == []
-
-
-def test_anthropic_provider_requires_only_anthropic_key(
-    env: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("OPENAI_API_KEY")
-    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
-    with pytest.raises(ConfigError) as exc:
-        load_settings()
-    assert exc.value.missing == ["ANTHROPIC_API_KEY"]
-
-    monkeypatch.setenv("ANTHROPIC_API_KEY", DECOY_ANTHROPIC)
-    s = load_settings()
-    assert s.llm_provider == "anthropic"
-    assert s.openai_api_key is None
-
-
-def test_provider_is_case_insensitive(env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM_PROVIDER", "Anthropic")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", DECOY_ANTHROPIC)
-    assert load_settings().llm_provider == "anthropic"
-
-
-def test_unknown_provider_is_invalid(env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM_PROVIDER", "gemini")
-    with pytest.raises(ConfigError) as exc:
-        load_settings()
-    assert "LLM_PROVIDER" in exc.value.invalid
-
-
-def test_empty_key_counts_as_missing(env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", "")
-    with pytest.raises(ConfigError) as exc:
-        load_settings()
-    assert exc.value.missing == ["OPENAI_API_KEY"]
-
-
-def test_key_with_surrounding_whitespace_is_invalid(
-    env: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", f" {DECOY_OPENAI} ")
-    with pytest.raises(ConfigError) as exc:
-        load_settings()
-    assert exc.value.invalid == ["OPENAI_API_KEY"]
-    assert DECOY_OPENAI not in str(exc.value)
-
-
-@pytest.mark.parametrize("value,expected", [("false", False), ("0", False), ("true", True)])
-def test_verify_credentials_flag(
-    env: dict[str, str], monkeypatch: pytest.MonkeyPatch, value: str, expected: bool
-) -> None:
-    monkeypatch.setenv("AGENT_VERIFY_CREDENTIALS", value)
-    assert load_settings().verify_credentials is expected
-
-
-def test_invalid_verify_flag(env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AGENT_VERIFY_CREDENTIALS", "maybe")
-    with pytest.raises(ConfigError) as exc:
-        load_settings()
-    assert exc.value.invalid == ["AGENT_VERIFY_CREDENTIALS"]
-
-
 def test_log_level(env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOG_LEVEL", "debug")
     assert load_settings().log_level == "DEBUG"
@@ -109,19 +26,14 @@ def test_log_level(env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None
     assert exc.value.invalid == ["LOG_LEVEL"]
 
 
-def test_repr_and_str_never_expose_keys(
-    env: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("ANTHROPIC_API_KEY", DECOY_ANTHROPIC)
+def test_repr_and_str_never_expose_the_key(env: dict[str, str]) -> None:
     s = load_settings()
     for rendered in (repr(s), str(s), s.model_dump_json()):
-        assert DECOY_OPENAI not in rendered
-        assert DECOY_ANTHROPIC not in rendered
         assert "BEGIN PUBLIC KEY" not in rendered
 
 
 def test_does_not_read_dotenv_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / ".env").write_text(f"OPENAI_API_KEY={DECOY_OPENAI}\n")
+    (tmp_path / ".env").write_text("AUTH_JWT_ISSUER=x\n")
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ConfigError):
         load_settings()
@@ -132,7 +44,7 @@ def test_does_not_read_dotenv_file(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.parametrize(
     "name",
-    ["LLM_MODEL", "AUTH_JWT_PUBLIC_KEY_FILE", "AUTH_JWT_ISSUER", "MCP_URL", "MCP_TOKEN_FILE"],
+    ["AUTH_JWT_PUBLIC_KEY_FILE", "AUTH_JWT_ISSUER", "MCP_URL", "MCP_TOKEN_FILE"],
 )
 def test_new_required_settings(
     env: dict[str, str], monkeypatch: pytest.MonkeyPatch, name: str
@@ -145,20 +57,10 @@ def test_new_required_settings(
 
 def test_required_settings_loaded(env: dict[str, str]) -> None:
     s = load_settings()
-    assert s.llm_model == MODEL
     assert s.auth_jwt_issuer == ISSUER
     assert s.mcp_url == "http://127.0.0.1:9/mcp"
     assert s.mcp_token_file == Path(env["MCP_TOKEN_FILE"])
     assert s.jwt_public_key.key_size == 2048
-
-
-@pytest.mark.parametrize("value", ["has space", "x" * 201, " "])
-def test_llm_model_rules(env: dict[str, str], monkeypatch: pytest.MonkeyPatch, value: str) -> None:
-    # "non-empty string ≤ 200, no whitespace"
-    monkeypatch.setenv("LLM_MODEL", value)
-    with pytest.raises(ConfigError) as exc:
-        load_settings()
-    assert exc.value.invalid == ["LLM_MODEL"]
 
 
 def _ec_pem() -> bytes:
@@ -214,7 +116,6 @@ LIMITS = {
     # env var: (field, default, lowest valid, highest valid, below, above)
     "AGENT_MAX_MESSAGE_CHARS": ("max_message_chars", 4000, "1", "16000", "0", "16001"),
     "AGENT_MAX_HISTORY_TURNS": ("max_history_turns", 50, "0", "200", "-1", "201"),
-    "AGENT_MAX_TOOL_CALLS": ("max_tool_calls", 8, "0", "20", "-1", "21"),
     "AGENT_TOOL_TIMEOUT_SECONDS": ("tool_timeout_seconds", 20, "1", "60", "0.5", "61"),
     "AGENT_TOOL_RESULT_MAX_BYTES": (
         "tool_result_max_bytes",
@@ -224,9 +125,7 @@ LIMITS = {
         "1023",
         "262145",
     ),
-    "AGENT_MODEL_TIMEOUT_SECONDS": ("model_timeout_seconds", 60, "5", "110", "4", "111"),
     "AGENT_REQUEST_DEADLINE_SECONDS": ("request_deadline_seconds", 110, "10", "115", "9", "116"),
-    "AGENT_MAX_OUTPUT_TOKENS": ("max_output_tokens", 1024, "64", "8192", "63", "8193"),
     "AGENT_MAX_CONCURRENT_CHATS": ("max_concurrent_chats", 16, "1", "256", "0", "257"),
     # spec 004 (data-model.md §6)
     "AGENT_WS_AUTH_TIMEOUT_SECONDS": ("ws_auth_timeout_seconds", 10, "1", "60", "0", "61"),
@@ -262,16 +161,10 @@ def test_all_missing_variables_are_reported_together(monkeypatch: pytest.MonkeyP
         [
             "AUTH_JWT_ISSUER",
             "AUTH_JWT_PUBLIC_KEY_FILE",
-            "LLM_MODEL",
             "MCP_TOKEN_FILE",
             "MCP_URL",
-            "OPENAI_API_KEY",
         ]
     )
-    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
-    with pytest.raises(ConfigError) as exc:
-        load_settings()
-    assert "ANTHROPIC_API_KEY" in exc.value.missing and "OPENAI_API_KEY" not in exc.value.missing
 
 
 def test_ws_allowed_origins_default(env: dict[str, str]) -> None:
