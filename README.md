@@ -6,10 +6,15 @@ Agent for my Entre Patas e Turnos
 > replace the real assistant.
 
 ```bash
-docker compose up --build    # agent on ws://localhost:8000/api/chat, MCP on http://localhost:8001/mcp
+docker compose up --build    # chat page on http://localhost:3000, agent on ws://localhost:8000/api/chat, MCP on http://localhost:8001/mcp
 ```
 
 It expects the `entrePatasETurnosMCP` folder next to this one.
+
+**To test the agent**, open <http://localhost:3000> and sign in with Google. The page (`webclient/`)
+gets the sign-in token and renews it for you, so there is no cookie to copy. This replaces the
+`wscat` steps in the course PDF. It signs in to the real site, so answers can contain production
+data. Port 3000 must be free: stop the site's `npm run dev` first.
 
 | Layer | Folder | What it does | State |
 |---|---|---|---|

@@ -10,6 +10,7 @@ dependencies = [
     "jsonschema>=4.20",
     # Official MCP SDK (constitution: MCP client). The packages below it are its own
     # dependencies, declared because the agent imports them directly (spec 003 research R1/R3).
+    "langgraph>=1.3.2",
     "mcp==2.3.0",
     "pydantic>=2.7",
     "pydantic-settings>=2.4",

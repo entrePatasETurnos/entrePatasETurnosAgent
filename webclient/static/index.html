@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Agent lab</h1>
+    <span id="status" role="status">Starting…</span>
+    <span class="grow"></span>
+    <span id="user"></span>
+    <button id="new-chat" hidden>New chat</button>
+    <button id="sign-out" hidden>Sign out</button>
+  </header>
+
+  <main>
+    <section id="sign-in" hidden>
+      <h2>Sign in to test your agent</h2>
+      <p>Use the Google account you use on the site.</p>
+      <div id="google-button"></div>
+    </section>
+    <p id="problem" role="alert" hidden></p>
+    <div id="messages" aria-live="polite"></div>
+  </main>
+
+  <footer>
+    <form id="composer" hidden>
+      <textarea id="text" rows="1" maxlength="4000" aria-label="Message" placeholder="Message"></textarea>
+      <button id="send" type="submit" disabled>Send</button>
+      <button id="stop" type="button" hidden>Stop</button>
+    </form>
+    <details>
+      <summary>WebSocket events</summary>
+      <pre id="events"></pre>
+    </details>
+  </footer>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

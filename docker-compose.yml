@@ -4,10 +4,11 @@
 #   docker compose watch             start, and rebuild the agent whenever you save a file in src/
 #   docker compose logs -f agent     see what it is doing
 #
+#   chat   http://localhost:3000             sign in with Google and test your agent here
 #   agent  ws://localhost:8000/api/chat     http://localhost:8000/healthz
 #   MCP    http://localhost:8001/mcp        http://localhost:8001/healthz
 #
-# The three containers share ONE network (the one `mcp` owns), so they reach each other on
+# The agent and MCP containers share ONE network (the one `mcp` owns), so they reach each other on
 # 127.0.0.1, like processes on the same machine. Why: in production the MCP server checks callers
 # with Kubernetes, which does not exist here. It only lets that check be turned off when it listens
 # on 127.0.0.1. `mcp-port` is the small relay that makes that address reachable from your Mac.
@@ -68,6 +69,23 @@ services:
           path: src
         - action: rebuild
           path: pyproject.toml
+
+  # The test page. Signs in through the real API, like the site, so no token is copied by hand.
+  # Keep port 3000: Google and the agent both accept http://localhost:3000.
+  web:
+    build: ./webclient
+    environment:
+      WEB_BIND: 0.0.0.0 # inside the container; published to this machine only, below
+    ports:
+      - "127.0.0.1:3000:3000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    develop:
+      watch:
+        - action: rebuild
+          path: webclient
 
 configs:
   # The local MCP server does not check this; the agent just needs a file to read.
