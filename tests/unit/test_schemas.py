@@ -9,8 +9,6 @@ from pydantic import ValidationError
 
 from entrepataseturnos_agent.web.schemas import (
     ChatLimits,
-    ChatReply,
-    ReplyMessage,
     parse_chat_request,
 )
 
@@ -25,6 +23,7 @@ def test_minimal_request() -> None:
     req = parse({"message": "  oi  "})
     assert req.message == "oi"
     assert req.history == ()
+    assert req.session_id is None
 
 
 def test_history_in_order() -> None:
@@ -54,6 +53,10 @@ def test_history_in_order() -> None:
         {"message": "oi", "history": [{"role": "user", "text": "a", "name": "x"}]},
         {"message": "oi", "history": [{"role": "user", "text": "a"}] * 3},
         {"message": "oi", "history": "not a list"},
+        {"message": "oi", "session_id": ""},
+        {"message": "oi", "session_id": "x" * 65},
+        {"message": "oi", "session_id": "42:abc"},
+        {"message": "oi", "session_id": 1},
         ["message"],
         "oi",
     ],
@@ -72,6 +75,10 @@ def test_history_in_order() -> None:
         "turn-extra-field",
         "too-many-turns",
         "history-string",
+        "empty-session",
+        "long-session",
+        "session-separator",
+        "session-number",
         "array-body",
         "string-body",
     ],
@@ -85,12 +92,3 @@ def test_defaults_apply_without_explicit_limits() -> None:
     assert parse({"message": "x" * 4000}, ChatLimits()).message == "x" * 4000
     with pytest.raises(ValidationError):
         parse({"message": "x" * 4001}, ChatLimits())
-
-
-def test_reply_shape() -> None:
-    reply = ChatReply(reply=ReplyMessage(text="Olá"), finish="complete", correlation_id="ab" * 16)
-    assert reply.model_dump(mode="json") == {
-        "reply": {"role": "assistant", "text": "Olá"},
-        "finish": "complete",
-        "correlation_id": "ab" * 16,
-    }

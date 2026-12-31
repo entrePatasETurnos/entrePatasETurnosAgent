@@ -19,12 +19,10 @@ from entrepataseturnos_agent.llm._retry import (
     Outcome,
     call_with_retries,
     stream_with_retries,
-    verify_with_retries,
 )
 from entrepataseturnos_agent.llm.port import (
     ExchangeItem,
     ModelTurn,
-    ProviderModelError,
     StopReason,
     StreamItem,
     TextDelta,
@@ -33,6 +31,10 @@ from entrepataseturnos_agent.llm.port import (
     Turn,
     Usage,
 )
+
+# Reasoning would spend the output limit before any text, and the GPT-6 models accept function
+# tools in Chat Completions only without it. Models older than this parameter refuse it.
+REASONING_EFFORT = "none"
 
 _STOP: dict[str, StopReason] = {"stop": "end", "tool_calls": "tool_use", "length": "max_tokens"}
 
@@ -47,10 +49,6 @@ def _classify(exc: Exception) -> Outcome | None:
     if isinstance(exc, openai.OpenAIError):
         return Outcome.FAIL
     return None
-
-
-def _classify_verify(exc: Exception) -> Outcome | None:
-    return None if isinstance(exc, openai.NotFoundError) else _classify(exc)
 
 
 def _parse_arguments(raw: str | None) -> dict[str, Any] | None:
@@ -113,45 +111,21 @@ class OpenAIProvider:
         api_key: SecretStr,
         *,
         model: str,
-        timeout: float = 10.0,
         max_retries: int = 2,
         backoff_base: float = 0.5,
-        http_client: httpx.Client | None = None,
-        async_http_client: httpx.AsyncClient | None = None,
-        sleep: Callable[[float], object] = time.sleep,
-        async_sleep: Callable[[float], Awaitable[object]] = anyio.sleep,
+        http_client: httpx.AsyncClient | None = None,
+        sleep: Callable[[float], Awaitable[object]] = anyio.sleep,
     ) -> None:
         self.model = model
-        self.timeout = timeout
         self._max_retries = max_retries
         self._backoff_base = backoff_base
         self._sleep = sleep
-        self._async_sleep = async_sleep
         # SDK retries are disabled: retry policy is explicit and shared across providers.
-        self._client = openai.OpenAI(
-            api_key=api_key.get_secret_value(),
-            timeout=timeout,
-            max_retries=0,
-            http_client=http_client,
-        )
         self._aclient = openai.AsyncOpenAI(
             api_key=api_key.get_secret_value(),
             max_retries=0,
-            http_client=async_http_client,
+            http_client=http_client,
         )
-
-    def verify_credentials(self) -> None:
-        try:
-            verify_with_retries(
-                self.name,
-                lambda: self._client.models.retrieve(self.model),
-                _classify_verify,
-                max_retries=self._max_retries,
-                backoff_base=self._backoff_base,
-                sleep=self._sleep,
-            )
-        except openai.NotFoundError:
-            raise ProviderModelError(self.name) from None
 
     async def aclose(self) -> None:
         await self._aclient.close()
@@ -170,6 +144,7 @@ class OpenAIProvider:
             "model": self.model,
             "messages": to_messages(system, exchange),
             "max_completion_tokens": max_output_tokens,
+            "reasoning_effort": REASONING_EFFORT,
             "store": False,
         }
         if tools:
@@ -186,7 +161,7 @@ class OpenAIProvider:
             max_retries=self._max_retries,
             backoff_base=self._backoff_base,
             deadline=deadline,
-            sleep=self._async_sleep,
+            sleep=self._sleep,
         )
         choice = response.choices[0]
         message = choice.message
@@ -223,6 +198,7 @@ class OpenAIProvider:
             "model": self.model,
             "messages": to_messages(system, exchange),
             "max_completion_tokens": max_output_tokens,
+            "reasoning_effort": REASONING_EFFORT,
             "store": False,
             "stream": True,
             "stream_options": {"include_usage": True},
@@ -284,5 +260,5 @@ class OpenAIProvider:
             max_retries=self._max_retries,
             backoff_base=self._backoff_base,
             deadline=deadline,
-            sleep=self._async_sleep,
+            sleep=self._sleep,
         )

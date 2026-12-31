@@ -25,7 +25,7 @@
 
 ## Allowlist (this version: read-only only)
 
-`info_get`, `profile_me`, `pets_list`, `pets_list_all`, `pets_get`, `pets_search`, `stays_get`, `stays_list_mine`,
+`info_get`, `profile_me`, `services_list` (added 2026-12-31: public prices), `pets_list`, `pets_list_all`, `pets_get`, `pets_search`, `stays_get`, `stays_list_mine`,
 `stays_list_all`, `stays_availability`, `stays_free_dates`, `stays_check_in_times`, `stays_check_out_times`,
 `baths_get`, `baths_list_mine`, `baths_list_all`, `baths_availability`, `events_day`, `accounts_list`, `accounts_get`,
 `accounts_registration_get`, `roles_change_get`.

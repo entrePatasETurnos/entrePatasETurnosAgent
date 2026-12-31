@@ -1,4 +1,4 @@
-"""Request and reply bodies of ``POST /api/chat`` (data-model.md §2–§3).
+"""The body of one chat message (data-model.md §2).
 
 Limits come from settings: validate with ``parse_chat_request(data, limits)`` so the configured
 maxima apply. Unknown fields and non-string values are rejected (no coercion).
@@ -44,6 +44,8 @@ class ChatRequest(BaseModel):
 
     message: str
     history: tuple[Turn, ...] = ()
+    # Which conversation this is. Never proof of who is asking: that is only the token.
+    session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
     @field_validator("message")
     @classmethod
@@ -65,14 +67,3 @@ class ChatRequest(BaseModel):
 
 def parse_chat_request(data: Any, limits: ChatLimits) -> ChatRequest:
     return ChatRequest.model_validate(data, context=limits)
-
-
-class ReplyMessage(BaseModel):
-    role: Literal["assistant"] = "assistant"
-    text: str = Field(min_length=1)
-
-
-class ChatReply(BaseModel):
-    reply: ReplyMessage
-    finish: Literal["complete", "limit"]
-    correlation_id: str

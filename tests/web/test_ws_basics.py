@@ -1,4 +1,4 @@
-"""Spec 004: the WebSocket handshake on /api/chat, next to the unchanged POST (T009)."""
+"""Spec 004: the WebSocket handshake on /api/chat."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from tests.contract.mcp_stub import StubMcp
-from tests.fakes import FakeModel, text
+from tests.fakes import FakeCore
 from tests.web.conftest import events
 from tests.web.ws_support import ORIGIN, auth, connect, make_ws_harness
 
 
 @pytest.fixture
 def client(mcp_stub: StubMcp, tmp_path: Path) -> TestClient:
-    harness = make_ws_harness(mcp_stub, FakeModel(respond=lambda *_: text("oi")), tmp_path)
+    harness = make_ws_harness(mcp_stub, FakeCore(), tmp_path)
     return TestClient(harness.app)
 
 
@@ -53,15 +53,6 @@ def test_handshake_on_an_unknown_path_is_refused(client: TestClient) -> None:
         pass  # pragma: no cover
 
 
-def test_post_is_unchanged(client: TestClient) -> None:
-    resp = client.post("/api/chat", json={})
-    assert resp.status_code == 401
-    assert resp.headers["www-authenticate"].startswith("Bearer")
-    assert resp.json()["error"]["code"] == "unauthorized"
-
-
-def test_plain_get_is_405_allowing_post(client: TestClient) -> None:
-    resp = client.get("/api/chat")
-    assert resp.status_code == 405
-    assert resp.headers["allow"] == "POST"
-    assert resp.json()["error"]["code"] == "method_not_allowed"
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_plain_http_is_404(client: TestClient, method: str) -> None:
+    assert client.request(method, "/api/chat").status_code == 404

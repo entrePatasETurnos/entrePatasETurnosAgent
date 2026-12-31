@@ -1,21 +1,37 @@
 # entrePatasETurnosAgent
 Agent for my Entre Patas e Turnos
 
-The agent is **Patu**, the assistant of the entre Patas e Turnos site. The site sends
-`POST /api/chat` with the signed-in person's API access token; the agent checks the token
-locally, then answers with a model that may look things up through the
-[entrePatasETurnosMCP](https://github.com/entrePatasETurnos/entrePatasETurnosMCP) server's **read-only** tools, always
-as that person. Changes (booking, cancelling, …) are not available in the chat yet. The contract is
-[specs/003-api-chat-endpoint/contracts/chat-api.md](specs/003-api-chat-endpoint/contracts/chat-api.md).
+> **New agent (branch `005-blank-agent`).** Nerinho rebuilt with LangGraph; `docs/code-guide.pdf`
+> explains the code. **Do not merge this branch into `main`**: merging deploys to production and would
+> replace the real assistant.
 
-For a live chat, the site opens a **WebSocket** on the same `/api/chat`: it signs in with the first
-frame, Patu's answer arrives as it is written (with "looking it up…" notices), and the person can stop
-it midway. Protocol: [specs/004-websocket-chat/contracts/chat-websocket.md](specs/004-websocket-chat/contracts/chat-websocket.md).
+```bash
+docker compose up --build    # chat page on http://localhost:3000, agent on ws://localhost:8000/api/chat, MCP on http://localhost:8001/mcp
+```
+
+It expects the `entrePatasETurnosMCP` folder next to this one.
+
+**To test the agent**, open <http://localhost:3000> and sign in with Google. The page (`webclient/`)
+gets the sign-in token and renews it for you, so there is no cookie to copy. This replaces the
+`wscat` steps in the course PDF. It signs in to the real site, so answers can contain production
+data. Port 3000 must be free: stop the site's `npm run dev` first.
+
+| Layer | Folder | What it does | State |
+|---|---|---|---|
+| Door | `web/` | WebSocket, sign-in check, limits, stop | ready |
+| **Brain** | **`chat/graph.py`**, `chat/prompt.py` | decides what to answer and which tool to use | ready |
+| Voice | `llm/` | talks to the model (`port.py` is the interface) | ready, OpenAI |
+| Hands | `tools/` | MCP connection; `Toolbox.available()` and `Toolbox.call()` | ready, read-only tools |
+
+The WebSocket protocol is in
+[specs/004-websocket-chat/contracts/chat-websocket.md](specs/004-websocket-chat/contracts/chat-websocket.md).
+`POST /api/chat` does not exist on this branch. The other specs and `docs/` describe the full agent
+on `main`.
 
 ## Run with Docker
 
 ```bash
-cp .env.example .env   # add your OPENAI_API_KEY and LLM_MODEL; .env is never committed or baked in
+cp .env.example .env   # .env is never committed or baked in
 mkdir -p .local        # the API's public key and an MCP token file, mounted read-only by make run
 cp /path/to/jwt-public.pem .local/jwt-public.pem && echo dev-token > .local/token
 make build

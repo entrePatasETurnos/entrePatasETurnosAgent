@@ -117,6 +117,13 @@ class StubMcp:
             got = self._record("pets_get", ctx, {"id": id})
             return got if got is not None else {"id": id, "name": "Rex"}
 
+        @mcp.tool(name="pets_list_all", annotations=notes("pets_list_all", RO))
+        def pets_list_all(ctx: Context[Any, Any]) -> Any:
+            """All of the signed-in person's pets (owner or administrator)."""
+            got = self._record("pets_list_all", ctx, {})
+            dog = {"id": 1, "name": "Rex", "species": "DOG", "size": "LARGE", "coat": None}
+            return got if got is not None else {"items": [dog]}
+
         @mcp.tool(name="stays_cancel", annotations=notes("stays_cancel", DESTRUCTIVE))
         def stays_cancel(ctx: Context[Any, Any], id: int) -> Any:
             """Cancel a stay (owner or administrator)."""

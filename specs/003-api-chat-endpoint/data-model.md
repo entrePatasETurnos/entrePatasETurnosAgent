@@ -98,7 +98,7 @@ e.g. context too long) → `503 unavailable` to the client, logged with outcome 
 | `endpoint` | `Settings.mcp_url` |
 | `auth` | Bearer from `Settings.mcp_token_file`, read per request |
 | `credential_meta_key` | `br.com.entrepataseturnos/api-token` |
-| `allowed_tools` | the 22 read-only names in research R8 |
+| `allowed_tools` | the 23 read-only names in contracts/mcp-client.md |
 
 ### ToolCatalog (cache, process-wide)
 

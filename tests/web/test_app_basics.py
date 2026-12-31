@@ -79,11 +79,10 @@ async def test_unknown_path_is_json_404(client: httpx.AsyncClient) -> None:
     assert_error(await client.post("/api/chatty"), 404, "not_found")
 
 
-@pytest.mark.parametrize("method", ["GET", "PUT", "DELETE", "PATCH"])
-async def test_wrong_method_on_chat_is_json_405(client: httpx.AsyncClient, method: str) -> None:
-    resp = await client.request(method, "/api/chat")
+async def test_wrong_method_is_json_405(client: httpx.AsyncClient) -> None:
+    resp = await client.post("/healthz")
     assert_error(resp, 405, "method_not_allowed")
-    assert resp.headers["allow"] == "POST"
+    assert resp.headers["allow"] == "GET, HEAD"
 
 
 async def test_correlation_ids_are_per_request(client: httpx.AsyncClient) -> None:

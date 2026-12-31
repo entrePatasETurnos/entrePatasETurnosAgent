@@ -51,12 +51,13 @@ def test_chat_frame() -> None:
             "type": "chat",
             "id": "m-1_A",
             "message": "  oi  ",
+            "session_id": "s-1",
             "history": [{"role": "user", "text": "a"}, {"role": "assistant", "text": "b"}],
         }
     )
     assert isinstance(frame, ChatFrame)
     assert frame.id == "m-1_A"
-    assert frame.request.message == "oi"
+    assert frame.request.message == "oi" and frame.request.session_id == "s-1"
     assert [t.role for t in frame.request.history] == ["user", "assistant"]
 
 

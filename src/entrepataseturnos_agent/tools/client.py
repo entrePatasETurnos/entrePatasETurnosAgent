@@ -25,7 +25,7 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
-from entrepataseturnos_agent.log import current_correlation_id
+from entrepataseturnos_agent.log import current_correlation_id, get_logger
 from entrepataseturnos_agent.tools.registry import McpServerConfig
 from entrepataseturnos_agent.web.auth import CallerIdentity
 
@@ -198,6 +198,15 @@ class McpClient:
             mapped = _mapped(exc, state)
             if mapped is None or mapped is exc:
                 raise
+            # The original error is dropped below, so say here what it was (types and messages
+            # only: no request data; JWT-shaped text is masked by the log redaction anyway).
+            get_logger().warning(
+                "mcp.transport_failed",
+                extra={
+                    "mapped_to": type(mapped).__name__,
+                    "causes": [f"{type(e).__name__}: {e}"[:300] for e in _leaves(exc)],
+                },
+            )
             raise mapped from None
         finally:
             _STATE.reset(reset)

@@ -14,17 +14,16 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient, WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
-from entrepataseturnos_agent.chat.service import ChatLimitsConfig, ChatService
 from entrepataseturnos_agent.tools.catalog import ToolCatalog
 from entrepataseturnos_agent.tools.client import McpClient, build_http_client
 from entrepataseturnos_agent.tools.registry import ENTREPATAS_MCP
+from entrepataseturnos_agent.tools.toolbox import Toolbox
 from entrepataseturnos_agent.web.app import AppDeps, ServingState, create_app
 from entrepataseturnos_agent.web.auth import JwtVerifier
 from entrepataseturnos_agent.web.ws import ConnectionHub, WsSettings
 from tests.contract.mcp_stub import StubMcp
-from tests.fakes import FakeModel
-from tests.support import ISSUER, MODEL, rsa_key, sign
-from tests.web.conftest import DEFAULT_LIMITS
+from tests.fakes import FakeCore
+from tests.support import ISSUER, rsa_key, sign
 
 ORIGIN = "https://www.entrepataseturnos.com"
 PATH = "/api/chat"
@@ -47,7 +46,7 @@ class FakeClock:
 @dataclass
 class WsHarness:
     app: Starlette
-    model: FakeModel
+    core: FakeCore
     stub: StubMcp
     state: ServingState
     hub: ConnectionHub
@@ -58,12 +57,11 @@ class WsHarness:
 
 def make_ws_harness(
     stub: StubMcp,
-    model: FakeModel,
+    core: FakeCore,
     tmp_path: Path,
     *,
     max_concurrent_chats: int = 16,
     ws: dict[str, Any] | None = None,
-    **limits: float,
 ) -> WsHarness:
     token_file = tmp_path / "mcp-token"
     if not token_file.exists():
@@ -71,7 +69,7 @@ def make_ws_harness(
     mcp = McpClient(
         stub.url or "http://127.0.0.1:9/mcp", ENTREPATAS_MCP, build_http_client(token_file)
     )
-    cfg = ChatLimitsConfig(**{**DEFAULT_LIMITS, **limits})  # type: ignore[arg-type]
+    core.tools = Toolbox(mcp, ToolCatalog(mcp), timeout_seconds=20, result_max_bytes=32768)
     settings = WsSettings(**{"tick_seconds": 0.01, **(ws or {})})
     hub = ConnectionHub(settings.max_connections)
     state = ServingState()
@@ -79,13 +77,13 @@ def make_ws_harness(
         AppDeps(
             state=state,
             verifier=JwtVerifier(rsa_key().public_key(), ISSUER),
-            chat=ChatService(model, MODEL, mcp, ToolCatalog(mcp), cfg),
+            chat=core,
             max_concurrent_chats=max_concurrent_chats,
             ws=settings,
             hub=hub,
         )
     )
-    return WsHarness(app=app, model=model, stub=stub, state=state, hub=hub, mcp=mcp, ws=settings)
+    return WsHarness(app=app, core=core, stub=stub, state=state, hub=hub, mcp=mcp, ws=settings)
 
 
 @contextmanager

@@ -8,7 +8,6 @@ tokens carry no ``aud``; one that does is rejected (fail closed). Every failure 
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -24,11 +23,8 @@ MAX_TOKEN_CHARS = (
     8192  # also the MCP server's credential limit: any accepted token can be forwarded
 )
 MAX_SUBJECT_CHARS = 64
-_TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
-_SCHEME = "bearer "
 
 AuthReason = Literal[
-    "missing",
     "malformed",
     "bad_signature",
     "expired",
@@ -54,21 +50,6 @@ class CallerIdentity:
     access_token: SecretStr = field(repr=False)
     pseudonym: str
     expires_at: float
-
-
-def parse_bearer(values: list[str]) -> str:
-    """The token from exactly one ``Authorization: Bearer <token>`` header."""
-    if not values:
-        raise AuthError("missing")
-    if len(values) != 1:
-        raise AuthError("malformed")
-    value = values[0]
-    if len(value) <= len(_SCHEME) or value[: len(_SCHEME)].lower() != _SCHEME:
-        raise AuthError("malformed")
-    token = value[len(_SCHEME) :]
-    if len(token) > MAX_TOKEN_CHARS or not _TOKEN.fullmatch(token):
-        raise AuthError("malformed")
-    return token
 
 
 class JwtVerifier:

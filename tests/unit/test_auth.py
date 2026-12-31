@@ -1,4 +1,4 @@
-"""Bearer parsing and RS256 verification (spec 003 FR-001–FR-004, research R3)."""
+"""RS256 verification (spec 003 FR-001–FR-004, research R3)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import time
 import jwt
 import pytest
 
-from entrepataseturnos_agent.web.auth import AuthError, JwtVerifier, parse_bearer
+from entrepataseturnos_agent.web.auth import AuthError, JwtVerifier
 from tests.support import ISSUER, public_pem, rsa_key, sign
 
 
@@ -24,53 +24,6 @@ def reason(fn: object, *args: object) -> str:
     with pytest.raises(AuthError) as exc:
         fn(*args)  # type: ignore[operator]
     return exc.value.reason
-
-
-# --- header parsing ----------------------------------------------------------------------------
-
-
-def test_parse_bearer_accepts_one_well_formed_header() -> None:
-    token = sign()
-    assert parse_bearer([f"Bearer {token}"]) == token
-    assert parse_bearer([f"bearer {token}"]) == token
-    assert parse_bearer([f"BEARER {token}"]) == token
-
-
-@pytest.mark.parametrize(
-    "values,expected",
-    [
-        ([], "missing"),
-        ([""], "malformed"),
-        (["Basic dXNlcjpwYXNz"], "malformed"),
-        (["Bearer"], "malformed"),
-        (["Bearer "], "malformed"),
-        (["Bearer  a.b.c"], "malformed"),
-        (["Bearer a.b.c extra"], "malformed"),
-        (["Bearer a.b"], "malformed"),
-        (["Bearer a.b.c.d"], "malformed"),
-        (["Bearer a.b+c.d"], "malformed"),
-        (["Bearer a.b.c\n"], "malformed"),
-        (["Bearer " + "a" * 8190 + ".b.c"], "malformed"),
-        (["Bearer a.b.c", "Bearer a.b.c"], "malformed"),
-    ],
-    ids=[
-        "no-header",
-        "empty",
-        "basic",
-        "scheme-only",
-        "empty-token",
-        "two-spaces",
-        "extra-part",
-        "one-dot",
-        "three-dots",
-        "bad-charset",
-        "newline",
-        "too-long",
-        "duplicate-header",
-    ],
-)
-def test_parse_bearer_rejects(values: list[str], expected: str) -> None:
-    assert reason(parse_bearer, values) == expected
 
 
 # --- token verification ------------------------------------------------------------------------
