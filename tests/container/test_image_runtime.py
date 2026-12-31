@@ -60,6 +60,8 @@ def _agent_env(**overrides: str) -> list[str]:
     env = {
         "AUTH_JWT_PUBLIC_KEY_FILE": KEY_IN_CONTAINER,
         "AUTH_JWT_ISSUER": "https://entrepataseturnos.test",
+        "OPENAI_API_KEY": "decoy-openai-key",
+        "LLM_MODEL": "test-model",
         "MCP_URL": "http://127.0.0.1:9/mcp",  # nothing listens there
         "MCP_TOKEN_FILE": TOKEN_IN_CONTAINER,
         **overrides,

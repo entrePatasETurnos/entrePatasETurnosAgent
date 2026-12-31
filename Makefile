@@ -36,10 +36,21 @@ BUILD_ARGS = --build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION) --b
 HARDENED   = --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
 
 .DEFAULT_GOAL := help
-.PHONY: help build run scan verify-image guard-version guard-clean builder push multiarch-check check secrets-scan
+.PHONY: lab lab-build help build run scan verify-image guard-version guard-clean builder push multiarch-check check secrets-scan
 
 help: ## Show targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-16s %s\n",$$1,$$2}'
+
+lab: ## Local lab with hot deploy: start from the built images (no slow registry lookups), then watch src/ and stream logs
+	@docker image inspect eptu-lab-agent eptu-lab-mcp eptu-lab-web >/dev/null 2>&1 || $(MAKE) lab-build
+	docker compose up -d --no-build
+	@# (`up --watch` would stream logs too, but it cannot skip the build.) Ctrl-C stops both.
+	@trap 'kill $$logs 2>/dev/null' EXIT INT TERM; \
+		docker compose logs -f --tail 20 & logs=$$!; \
+		docker compose watch --no-up
+
+lab-build: ## Rebuild the lab images (needed only after dependency or Dockerfile changes)
+	docker compose build
 
 build: ## Build the image for this machine's platform and load it locally
 	docker buildx build --load $(BUILD_ARGS) -t $(IMAGE):$(VERSION) -t $(IMAGE):latest .

@@ -27,7 +27,8 @@ let renewing = null;
 let socket = null;
 let ready = false;
 let refused = 0; // 4401 in a row
-let history = []; // the agent keeps no conversation: we send it with every message
+let history = []; // sent with every message: the agent may have forgotten the session
+let sessionId = crypto.randomUUID(); // this conversation; "new chat" starts another
 let reply = null; // the running reply: {id, question, text, bubble, note}
 
 // --- session ---------------------------------------------------------------------------------
@@ -215,7 +216,7 @@ function ask(question) {
   bubble.append(note);
   reply = { id, question, text: "", bubble, note };
 
-  const frame = { type: "chat", id, message: question, history };
+  const frame = { type: "chat", id, message: question, history, session_id: sessionId };
   while (frame.history.length && new TextEncoder().encode(JSON.stringify(frame)).length > MAX_FRAME_BYTES) {
     frame.history = frame.history.slice(2);
   }
@@ -244,6 +245,7 @@ function newChat() {
   if (reply && ready) sendFrame({ type: "stop", id: reply.id });
   reply = null;
   history = [];
+  sessionId = crypto.randomUUID();
   $("messages").replaceChildren();
   updateButtons();
 }

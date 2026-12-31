@@ -1,7 +1,11 @@
 # Local lab: the agent and the MCP server on your machine, with production data.
 #
+#   make lab                         start + hot deploy without rebuilding (fast; use this)
+#   make lab-build                   rebuild the images: only after dependency or Dockerfile changes
 #   docker compose up --build        start (rebuilds after you change code)
-#   docker compose watch             start, and rebuild the agent whenever you save a file in src/
+#   docker compose watch             hot deploy: saving a file in src/ copies it into the running agent
+#                                    and restarts it (seconds, no rebuild); pyproject.toml, uv.lock
+#                                    and webclient/ changes still rebuild
 #   docker compose logs -f agent     see what it is doing
 #
 #   chat   http://localhost:3000             sign in with Google and test your agent here
@@ -61,14 +65,36 @@ services:
         target: /etc/lab/mcp-token
       - source: jwt-public
         target: /etc/lab/jwt-public.pem
+    # Hot deploy: keep the container alive even when the code crashes, so the next save can still be
+    # copied in. A crash prints its traceback and the agent is retried every 2 seconds.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        trap 'kill -TERM "$$pid" 2>/dev/null; wait "$$pid"; exit 0' TERM INT
+        while :; do
+          python -m entrepataseturnos_agent & pid=$$!
+          wait "$$pid" || echo "agent exited ($$?): fix the code and save; retrying in 2s" >&2
+          sleep 2
+        done
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     develop:
       watch:
-        - action: rebuild
-          path: src
+        # Hot deploy: copy saved files over the package installed in the image, then restart.
+        # (Copied, not bind-mounted: Docker Desktop does not share this folder with containers.)
+        # The initial sync sends only files newer than the image, so the target must be where the
+        # image already has the full package. Update python3.12 here if the base image changes.
+        - action: sync+restart
+          path: src/entrepataseturnos_agent
+          target: /app/.venv/lib/python3.12/site-packages/entrepataseturnos_agent
+          initial_sync: true
+          ignore:
+            - "**/__pycache__"
         - action: rebuild
           path: pyproject.toml
+        - action: rebuild
+          path: uv.lock
 
   # The test page. Signs in through the real API, like the site, so no token is copied by hand.
   # Keep port 3000: Google and the agent both accept http://localhost:3000.

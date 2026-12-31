@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import threading
 from pathlib import Path
+from typing import cast
 
 import anyio
 from starlette.testclient import TestClient
@@ -18,7 +19,7 @@ from entrepataseturnos_agent.web.app import AppDeps, ServingState, create_app
 from entrepataseturnos_agent.web.auth import JwtVerifier
 from entrepataseturnos_agent.web.schemas import Turn
 from tests.contract.mcp_stub import StubMcp, serve
-from tests.fakes import FakeCore
+from tests.fakes import FakeCore, FakeLLM
 from tests.support import ISSUER, rsa_key, sign
 from tests.web.conftest import events
 from tests.web.ws_support import (
@@ -111,10 +112,10 @@ def test_two_people_at_once_each_use_their_own_token(mcp_stub: StubMcp, tmp_path
     assert by_cid == {reply_a[0]["correlation_id"]: alice, reply_b[0]["correlation_id"]: bob}
 
 
-# --- the blank core: delete these two when you start building yours -----------------------------
+# --- the real core, end to end but for the model -------------------------------------------------
 
 
-def ask_blank_core(url: str, tmp_path: Path) -> str:
+def ask_the_real_core(url: str, tmp_path: Path) -> list[dict[str, object]]:
     (tmp_path / "t").write_text("svc")
     mcp = McpClient(url, ENTREPATAS_MCP, build_http_client(tmp_path / "t"))
     tools = Toolbox(mcp, ToolCatalog(mcp), timeout_seconds=5, result_max_bytes=32768)
@@ -122,21 +123,22 @@ def ask_blank_core(url: str, tmp_path: Path) -> str:
         AppDeps(
             state=ServingState(),
             verifier=JwtVerifier(rsa_key().public_key(), ISSUER),
-            chat=ChatService(tools, deadline_seconds=10),
+            chat=ChatService(tools, FakeLLM(), deadline_seconds=10),
         )
     )
     with TestClient(app) as client, connect(client) as ws:
         auth(ws)
         chat(ws, "m1", "oi")
-        reply = collect_reply(ws, "m1")
-    assert reply[-1]["type"] == "done", reply
-    return answer_text(reply)
+        return collect_reply(ws, "m1")
 
 
-def test_blank_core_reports_the_mcp_connection(tmp_path: Path) -> None:
+def test_the_real_core_answers_about_the_persons_dog(tmp_path: Path) -> None:
     with serve(StubMcp()) as stub:
-        assert ask_blank_core(stub.url, tmp_path).endswith("MCP: conectado, 4 ferramentas.")
+        reply = ask_the_real_core(stub.url, tmp_path)
+    assert reply[-1]["type"] == "done"
+    assert answer_text(reply) == "Cachorro selecionado: Rex."
 
 
-def test_blank_core_answers_while_mcp_is_down(tmp_path: Path) -> None:
-    assert ask_blank_core("http://127.0.0.1:9/mcp", tmp_path).endswith("MCP: fora do ar.")
+def test_the_real_core_says_when_mcp_is_down(tmp_path: Path) -> None:
+    last = ask_the_real_core("http://127.0.0.1:9/mcp", tmp_path)[-1]
+    assert last["type"] == "error" and cast(dict[str, str], last["error"])["code"] == "unavailable"

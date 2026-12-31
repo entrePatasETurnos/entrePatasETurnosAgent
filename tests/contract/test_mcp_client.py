@@ -92,7 +92,13 @@ async def test_offered_tools_are_allowlist_intersect_listed(
     entry = await ToolCatalog(client).get(timeout=5)
     await client.aclose()
     # The stub also lists stays_cancel (destructive), pets_photo_get and hello: never offered.
-    assert entry.names == {"stays_free_dates", "stays_list_mine", "profile_me", "pets_get"}
+    assert entry.names == {
+        "stays_free_dates",
+        "stays_list_mine",
+        "profile_me",
+        "pets_get",
+        "pets_list_all",
+    }
     schemas = {t.name: t.input_schema for t in entry.tools}
     assert schemas["stays_free_dates"]["type"] == "object"
     assert set(schemas["stays_free_dates"]["required"]) == {"start", "end"}

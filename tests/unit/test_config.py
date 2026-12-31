@@ -30,6 +30,17 @@ def test_repr_and_str_never_expose_the_key(env: dict[str, str]) -> None:
     s = load_settings()
     for rendered in (repr(s), str(s), s.model_dump_json()):
         assert "BEGIN PUBLIC KEY" not in rendered
+        assert env["OPENAI_API_KEY"] not in rendered
+
+
+@pytest.mark.parametrize("value", ["", "  ", "replace-me"])
+def test_openai_key_must_be_real(
+    env: dict[str, str], monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", value)
+    with pytest.raises(ConfigError) as exc:
+        load_settings()
+    assert exc.value.invalid == ["OPENAI_API_KEY"]
 
 
 def test_does_not_read_dotenv_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,7 +55,8 @@ def test_does_not_read_dotenv_file(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.parametrize(
     "name",
-    ["AUTH_JWT_PUBLIC_KEY_FILE", "AUTH_JWT_ISSUER", "MCP_URL", "MCP_TOKEN_FILE"],
+    ["AUTH_JWT_PUBLIC_KEY_FILE", "AUTH_JWT_ISSUER", "MCP_URL", "MCP_TOKEN_FILE"]
+    + ["OPENAI_API_KEY", "LLM_MODEL"],
 )
 def test_new_required_settings(
     env: dict[str, str], monkeypatch: pytest.MonkeyPatch, name: str
@@ -161,8 +173,10 @@ def test_all_missing_variables_are_reported_together(monkeypatch: pytest.MonkeyP
         [
             "AUTH_JWT_ISSUER",
             "AUTH_JWT_PUBLIC_KEY_FILE",
+            "LLM_MODEL",
             "MCP_TOKEN_FILE",
             "MCP_URL",
+            "OPENAI_API_KEY",
         ]
     )
 

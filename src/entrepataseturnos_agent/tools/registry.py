@@ -33,6 +33,7 @@ ENTREPATAS_MCP = McpServerConfig(
         {
             "info_get",
             "profile_me",
+            "services_list",
             "pets_list",
             "pets_list_all",
             "pets_get",
@@ -76,6 +77,7 @@ ACTIVITY_LABELS: Mapping[ActivityKind, str] = {
 ACTIVITY_KINDS: Mapping[str, ActivityKind] = {
     "info_get": "info",
     "profile_me": "account",
+    "services_list": "info",
     "pets_list": "pets",
     "pets_list_all": "pets",
     "pets_get": "pets",

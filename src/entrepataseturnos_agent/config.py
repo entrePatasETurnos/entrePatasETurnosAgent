@@ -16,6 +16,7 @@ from pydantic import (
     AliasChoices,
     Field,
     PrivateAttr,
+    SecretStr,
     ValidationError,
     field_validator,
     model_validator,
@@ -25,6 +26,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 ENV_NAMES: dict[str, str] = {
+    "openai_api_key": "OPENAI_API_KEY",
+    "llm_model": "LLM_MODEL",
     "log_level": "LOG_LEVEL",
     "http_host": "AGENT_HOST",
     "http_port": "AGENT_PORT",
@@ -119,7 +122,10 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    # Building your agent? Its settings (model name, API key as SecretStr) go here and in ENV_NAMES.
+    openai_api_key: SecretStr = Field(validation_alias=_env("openai_api_key"))
+    llm_model: str = Field(
+        min_length=1, max_length=200, pattern=r"^\S+$", validation_alias=_env("llm_model")
+    )
     log_level: LogLevel = Field(default="INFO", validation_alias=_env("log_level"))
     # All interfaces by default: the kubelet probes the pod IP, not loopback.
     http_host: str = Field(
@@ -188,6 +194,14 @@ class Settings(BaseSettings):
     def ws_origins(self) -> frozenset[str]:
         """Browser origins allowed to open the chat WebSocket (empty: none)."""
         return frozenset(o for o in self.ws_allowed_origins.split(",") if o)
+
+    @field_validator("openai_api_key")
+    @classmethod
+    def _openai_api_key(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value().strip()
+        if not key or key == "replace-me":  # the placeholder of .env.example
+            raise ValueError("must be a real key")
+        return SecretStr(key)
 
     @field_validator("auth_jwt_public_key_file")
     @classmethod

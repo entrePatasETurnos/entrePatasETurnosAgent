@@ -1,8 +1,8 @@
 # entrePatasETurnosAgent
 Agent for my Entre Patas e Turnos
 
-> **Blank agent (branch `005-blank-agent`).** The connections work; the brain is empty, to be built
-> as an exercise. **Do not merge this branch into `main`**: merging deploys to production and would
+> **New agent (branch `005-blank-agent`).** Nerinho rebuilt with LangGraph; `docs/code-guide.pdf`
+> explains the code. **Do not merge this branch into `main`**: merging deploys to production and would
 > replace the real assistant.
 
 ```bash
@@ -19,8 +19,8 @@ data. Port 3000 must be free: stop the site's `npm run dev` first.
 | Layer | Folder | What it does | State |
 |---|---|---|---|
 | Door | `web/` | WebSocket, sign-in check, limits, stop | ready |
-| **Brain** | **`chat/service.py`**, `chat/prompt.py` | decides what to answer and which tool to use | **blank: you build it** |
-| Voice | `llm/` | talks to the model (`port.py` is the interface) | **blank: you build it** |
+| **Brain** | **`chat/graph.py`**, `chat/prompt.py` | decides what to answer and which tool to use | ready |
+| Voice | `llm/` | talks to the model (`port.py` is the interface) | ready, OpenAI |
 | Hands | `tools/` | MCP connection; `Toolbox.available()` and `Toolbox.call()` | ready, read-only tools |
 
 The WebSocket protocol is in

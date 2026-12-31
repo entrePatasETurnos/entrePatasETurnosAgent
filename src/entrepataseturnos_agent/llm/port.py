@@ -117,6 +117,7 @@ class ProviderRequestError(ProviderError):
 @runtime_checkable
 class LLMProvider(Protocol):
     name: str
+    model: str
 
     async def complete(
         self,

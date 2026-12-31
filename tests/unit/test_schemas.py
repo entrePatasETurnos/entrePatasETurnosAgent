@@ -23,6 +23,7 @@ def test_minimal_request() -> None:
     req = parse({"message": "  oi  "})
     assert req.message == "oi"
     assert req.history == ()
+    assert req.session_id is None
 
 
 def test_history_in_order() -> None:
@@ -52,6 +53,10 @@ def test_history_in_order() -> None:
         {"message": "oi", "history": [{"role": "user", "text": "a", "name": "x"}]},
         {"message": "oi", "history": [{"role": "user", "text": "a"}] * 3},
         {"message": "oi", "history": "not a list"},
+        {"message": "oi", "session_id": ""},
+        {"message": "oi", "session_id": "x" * 65},
+        {"message": "oi", "session_id": "42:abc"},
+        {"message": "oi", "session_id": 1},
         ["message"],
         "oi",
     ],
@@ -70,6 +75,10 @@ def test_history_in_order() -> None:
         "turn-extra-field",
         "too-many-turns",
         "history-string",
+        "empty-session",
+        "long-session",
+        "session-separator",
+        "session-number",
         "array-body",
         "string-body",
     ],

@@ -1,1 +1,1 @@
-"""The model provider. BLANK: write your adapter here, implementing ``port.LLMProvider``."""
+"""The model provider: ``port.py`` is the interface, ``openai_adapter.py`` implements it."""

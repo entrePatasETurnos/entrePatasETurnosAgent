@@ -68,6 +68,8 @@ def agent_env(tmp_path: Path, **overrides: str) -> dict[str, str]:
     env = {
         "AUTH_JWT_PUBLIC_KEY_FILE": str(key_file),
         "AUTH_JWT_ISSUER": ISSUER,
+        "OPENAI_API_KEY": "decoy-openai-key",
+        "LLM_MODEL": "test-model",
         "MCP_URL": "http://127.0.0.1:9/mcp",
         "MCP_TOKEN_FILE": str(token_file),
     }

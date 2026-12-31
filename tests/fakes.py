@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import anyio
 
 from entrepataseturnos_agent.chat.port import ChatOutcome, ChatStats, ReplySink
+from entrepataseturnos_agent.llm.port import (
+    ExchangeItem,
+    ModelTurn,
+    StreamItem,
+    ToolSpec,
+    Turn,
+)
 from entrepataseturnos_agent.tools.registry import activity_for
 from entrepataseturnos_agent.tools.toolbox import Toolbox
 from entrepataseturnos_agent.web.auth import CallerIdentity
@@ -49,3 +57,50 @@ class FakeCore:
                 await anyio.sleep(self.delta_delay)
             await sink.delta(body[start : start + self.delta_size])
         return ChatOutcome()
+
+
+class FakeLLM:
+    """A model that says which dog it was told about, or asks (or gives/raises ``results``)."""
+
+    name = "openai"
+    model = "test-model"
+
+    def __init__(self, *results: ModelTurn | Exception) -> None:
+        self.results = list(results)  # one per call; the last one repeats
+        self.offered: list[tuple[str, ...]] = []
+        self.calls: list[tuple[str, tuple[ExchangeItem, ...]]] = []
+
+    async def complete(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        *,
+        max_output_tokens: int,
+        timeout: float,
+    ) -> ModelTurn:
+        self.calls.append((system, tuple(exchange)))
+        self.offered.append(tuple(tool.name for tool in tools))
+        if self.results:
+            result = self.results.pop(0) if len(self.results) > 1 else self.results[0]
+            if isinstance(result, Exception):
+                raise result
+            return result
+        last = exchange[-1]
+        assert isinstance(last, Turn)
+        data = json.loads(last.text.removeprefix("<data>").partition("</data>")[0])
+        if data["dog"]:
+            return ModelTurn(text=f"Cachorro selecionado: {data['dog']}.")
+        options = [f"{n}. {dog['name']}" for n, dog in enumerate(data["dogs"], start=1)]
+        return ModelTurn(text="\n".join(["Para qual cachorro?", *options]))
+
+    def stream(
+        self,
+        system: str,
+        exchange: Sequence[ExchangeItem],
+        tools: Sequence[ToolSpec],
+        *,
+        max_output_tokens: int,
+        timeout: float,
+    ) -> AsyncIterator[StreamItem]:
+        raise NotImplementedError

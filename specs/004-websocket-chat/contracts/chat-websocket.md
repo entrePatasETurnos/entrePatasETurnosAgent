@@ -39,7 +39,15 @@ Text frames only, each one JSON object of at most 64 KiB. Fields and rules: [dat
 ```
 
 The client appends `{"role":"user","text":<message>}` and `{"role":"assistant","text":<joined deltas>}` to its history
-and sends that history with the next `chat`. The agent keeps no conversation.
+and sends that history with the next `chat`.
+
+### Session (optional)
+
+`chat` accepts `"session_id"`: 1–64 characters of `A–Z a–z 0–9 _ -`, for example a UUID. Create one per conversation
+and send the same one with each of its messages, also after a reconnect. The agent then remembers a small state between
+messages (the chosen dog and the last text), in memory only: it is lost on a restart, so keep sending `history`.
+Without `session_id`, the agent keeps nothing. A session belongs to the token's person; the ID never identifies them.
+Agents older than this field answer `invalid_request` to it, so deploy the agent before the client.
 
 ### Stop
 

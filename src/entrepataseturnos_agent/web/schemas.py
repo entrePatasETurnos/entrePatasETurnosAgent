@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,8 @@ class ChatRequest(BaseModel):
 
     message: str
     history: tuple[Turn, ...] = ()
+    # Which conversation this is. Never proof of who is asking: that is only the token.
+    session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
     @field_validator("message")
     @classmethod

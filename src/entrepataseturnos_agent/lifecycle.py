@@ -14,7 +14,8 @@ from collections.abc import Awaitable, Callable
 
 from entrepataseturnos_agent.chat.service import ChatService
 from entrepataseturnos_agent.config import ConfigError, Settings, load_settings
-from entrepataseturnos_agent.log import get_logger
+from entrepataseturnos_agent.llm.openai_adapter import OpenAIProvider
+from entrepataseturnos_agent.log import get_logger, register_secret
 from entrepataseturnos_agent.tools.catalog import ToolCatalog
 from entrepataseturnos_agent.tools.client import McpClient, build_http_client
 from entrepataseturnos_agent.tools.registry import ENTREPATAS_MCP
@@ -46,6 +47,7 @@ def run(
             log.error("config.invalid", extra={"missing": exc.missing, "invalid": exc.invalid})
             return EXIT_CONFIG
 
+        register_secret(settings.openai_api_key.get_secret_value())  # masked in every log line
         log.setLevel(settings.log_level)
 
         state = ServingState()
@@ -61,8 +63,9 @@ def run(
             timeout_seconds=settings.tool_timeout_seconds,
             result_max_bytes=settings.tool_result_max_bytes,
         )
-        # The core you build. Pass it your model provider here.
-        chat = ChatService(tools, deadline_seconds=settings.request_deadline_seconds)
+        # Not contacted before the first chat either.
+        llm = OpenAIProvider(settings.openai_api_key, model=settings.llm_model)
+        chat = ChatService(tools, llm, deadline_seconds=settings.request_deadline_seconds)
         # spec 004: the chat WebSocket; the hub is shared with the server for the drain.
         hub = ConnectionHub(settings.ws_max_connections)
         ws = WsSettings(
@@ -104,7 +107,7 @@ def run(
             ws_ping_interval=settings.ws_ping_interval_seconds,
         )
         try:
-            asyncio.run(_serve(server, stop_event, closers=[mcp.aclose]))
+            asyncio.run(_serve(server, stop_event, closers=[mcp.aclose, llm.aclose]))
         except BindError:
             log.error("http.bind_failed", extra={"port": settings.http_port})
             return EXIT_CRASH
@@ -135,7 +138,7 @@ async def _serve(
     finally:
         if watcher is not None:
             watcher.cancel()
-        # After the drain: close the HTTP client of the MCP server (and, later, your model's).
+        # After the drain: close the HTTP client s of the MCP server and the model.
         for close in closers or []:
             try:
                 await close()
