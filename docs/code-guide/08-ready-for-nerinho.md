@@ -1,6 +1,8 @@
 # Preparing the agent for the real site
 
-*Added 31 December 2026. This chapter explains new code. Nothing was deployed.*
+*Added 31 December 2026. This chapter explains new code.*
+
+> **Update:** this version was deployed on 1 January 2027. See chapter 9.
 
 An older version of this agent is already live as **Nerinho**. Before the new version could replace it, four things had to change:
 
